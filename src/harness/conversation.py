@@ -60,4 +60,5 @@ while True:
     else:
         print("Stopped: hit the 10-step limit for tool calls")
 
-    print(reply.content)
+    if reply is not None:
+        print(reply.content)
