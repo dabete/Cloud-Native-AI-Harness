@@ -7,7 +7,10 @@ authors = [
     { name = "dabete", email = "diegoabete.work@gmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "groq>=1.7.0",
+    "openai>=3.55.1",
+]
 
 [project.scripts]
 harness = "harness:main"
