@@ -53,10 +53,9 @@ def execute_tool_call(tool_call):
     if function_name not in available_functions:
         return f"Error: no tool called {function_name}"  # in case it hallucinates a function
     function_to_call = available_functions[function_name]
-    function_args = json.loads(tool_call.function.arguments)
-
     # call the function with unpacked arguments
     try:
+        function_args = json.loads(tool_call.function.arguments)
         return function_to_call(**function_args)
     except Exception as e:
         print(f"Tool error in {function_name}: {e}")

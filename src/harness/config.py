@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 @dataclass
 class Config:
-    max_llm_calls: int = 25
-    max_tool_calls: int = 10
-    max_seconds: float = 120
-    max_tokens: int = 2000
+    max_llm_calls: int
+    max_tool_calls: int
+    max_seconds: float
+    max_tokens: int
