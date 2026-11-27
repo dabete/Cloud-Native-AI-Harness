@@ -11,19 +11,11 @@ from groq import RateLimitError
 from .logger import Logger
 from .logger import LogKind
 
-config = Config(25, 10, 120.0, 2000)
-budget = Budget(config)
-logger = Logger("logs/run.jsonl")
-
-messages = []
-
-client = Groq(
-    api_key=os.environ.get("GROQ_API_KEY"),
-)
+MODEL = "openai/gpt-oss-20b"
 
 
 # helper method
-def create_with_retry(**kwargs):
+def create_with_retry(client, **kwargs):
     for attempt in range(5):
         try:
             return client.chat.completions.create(**kwargs)
@@ -37,7 +29,7 @@ def create_with_retry(**kwargs):
     raise RuntimeError("Still rate limited after 5 tries")
 
 
-def check_budget_violated(include_tool_calls=True):
+def check_budget_violated(budget, include_tool_calls=True):
     # budget enforcement
     (constraints_violated, issues) = budget.constraints_violated(include_tool_calls)
     if constraints_violated:
@@ -48,25 +40,25 @@ def check_budget_violated(include_tool_calls=True):
     return (constraints_violated, issues)
 
 
-# outer loop asks questions
-while True:
-    my_input = input("> ")
+def run_task(messages, client, budget, logger):
+    """Run the agent loop until the model answers or the budget stops it. Returns the last reply."""
     budget.reset()
     logger.start_run()
-    messages.append({"role": "user", "content": my_input})
 
     # inner loop makes tool calls
     reply = None
     while True:
         # tool limit skipped here so the model can still answer from the tool results it already has
-        (constraints_violated, issues) = check_budget_violated(include_tool_calls=False)
+        (constraints_violated, issues) = check_budget_violated(
+            budget, include_tool_calls=False
+        )
         if constraints_violated:
             logger.log(LogKind.STOP, budget, reason=issues)
             break
 
         budget.increment_llm_calls()
         response = create_with_retry(
-            messages=messages, tools=tools, model="openai/gpt-oss-20b"
+            client, messages=messages, tools=tools, model=MODEL
         )
         reply = response.choices[0].message
         budget.update_tokens(response.usage.total_tokens)
@@ -83,7 +75,7 @@ while True:
             break
 
         # check once per batch: every tool call must get a result or the API rejects the history
-        (constraints_violated, issues) = check_budget_violated()
+        (constraints_violated, issues) = check_budget_violated(budget)
         for tool_call in reply.tool_calls:
             if constraints_violated:
                 content = "Not run: budget exceeded"
@@ -112,5 +104,24 @@ while True:
             logger.log(LogKind.STOP, budget, reason=issues)
             break
 
-    if reply is not None and reply.content is not None:
-        print(reply.content)
+    return reply
+
+
+def main():
+    config = Config(25, 10, 120.0, 2000)
+    budget = Budget(config)
+    logger = Logger("logs/run.jsonl")
+    client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+    messages = []
+
+    # outer loop asks questions
+    while True:
+        my_input = input("> ")
+        messages.append({"role": "user", "content": my_input})
+        reply = run_task(messages, client, budget, logger)
+        if reply is not None and reply.content is not None:
+            print(reply.content)
+
+
+if __name__ == "__main__":
+    main()
