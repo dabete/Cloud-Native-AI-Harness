@@ -8,9 +8,12 @@ from .budget_enforcement import Budget
 
 from groq import Groq
 from groq import RateLimitError
+from .logger import Logger
+from .logger import LogKind
 
 config = Config(25, 10, 120.0, 2000)
 budget = Budget(config)
+logger = Logger("logs/run.jsonl")
 
 messages = []
 
@@ -42,21 +45,23 @@ def check_budget_violated(include_tool_calls=True):
         for issue in issues:
             print(issue)
 
-    return constraints_violated
+    return (constraints_violated, issues)
 
 
 # outer loop asks questions
 while True:
     my_input = input("> ")
     budget.reset()
+    logger.start_run()
     messages.append({"role": "user", "content": my_input})
 
     # inner loop makes tool calls
     reply = None
     while True:
         # tool limit skipped here so the model can still answer from the tool results it already has
-        constraints_violated = check_budget_violated(include_tool_calls=False)
+        (constraints_violated, issues) = check_budget_violated(include_tool_calls=False)
         if constraints_violated:
+            logger.log(LogKind.STOP, budget, reason=issues)
             break
 
         budget.increment_llm_calls()
@@ -65,19 +70,34 @@ while True:
         )
         reply = response.choices[0].message
         budget.update_tokens(response.usage.total_tokens)
+        logger.log(
+            LogKind.MODEL_CALL,
+            budget,
+            tokens=response.usage.total_tokens,
+            finish_reason=response.choices[0].finish_reason,
+        )
         messages.append(reply)
 
         if not reply.tool_calls:
+            logger.log(LogKind.STOP, budget, reason="done")
             break
 
         # check once per batch: every tool call must get a result or the API rejects the history
-        constraints_violated = check_budget_violated()
+        (constraints_violated, issues) = check_budget_violated()
         for tool_call in reply.tool_calls:
             if constraints_violated:
                 content = "Not run: budget exceeded"
             else:
                 budget.increment_tool_calls()
                 content = str(execute_tool_call(tool_call))
+            logger.log(
+                LogKind.TOOL_CALL,
+                budget,
+                tool=tool_call.function.name,
+                input=tool_call.function.arguments,
+                result_size=len(content),
+                error=content if content.startswith("Error:") else None,
+            )
             # add tool result to messages
             messages.append(
                 {
@@ -89,6 +109,7 @@ while True:
             )
 
         if constraints_violated:
+            logger.log(LogKind.STOP, budget, reason=issues)
             break
 
     if reply is not None and reply.content is not None:

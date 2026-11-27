@@ -9,4 +9,7 @@ wheels/
 # Virtual environments
 .venv
 
-.env 
+.env
+
+# Run logs
+logs/
