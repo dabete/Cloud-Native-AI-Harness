@@ -5,6 +5,7 @@ from .tools import *
 from .tool_definitions import *
 from .config import Config
 from .budget_enforcement import Budget
+from .database import *
 
 from groq import Groq
 from groq import RateLimitError
@@ -113,6 +114,7 @@ def main():
     logger = Logger("logs/run.jsonl")
     client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
     messages = []
+    create_tables()
 
     # outer loop asks questions
     while True:
