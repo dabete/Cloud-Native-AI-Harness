@@ -57,3 +57,33 @@ def add_step(task_id, step_number, kind, content, tokens):
             """,
                 (task_id, step_number, kind, Jsonb(content), tokens),
             )
+
+
+def retrieve_last_task():
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, prompt FROM tasks WHERE status = 'running' ORDER BY id DESC LIMIT 1
+            """)
+            return cur.fetchone()
+
+
+def update_task_status(task_id, status):
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE tasks SET status = %s WHERE id = %s",
+                (status, task_id),
+            )
+
+
+def build_steps_from_task(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT content FROM steps WHERE task_id = %s ORDER BY step_number
+            """,
+                (task_id,),
+            )
+            return [row[0] for row in cur.fetchall()]

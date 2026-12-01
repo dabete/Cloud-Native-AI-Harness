@@ -41,14 +41,14 @@ def check_budget_violated(budget, include_tool_calls=True):
     return (constraints_violated, issues)
 
 
-def run_task(messages, client, budget, logger, task_id):
+def run_task(messages, client, budget, logger, task_id, start_step=0):
     """Run the agent loop until the model answers or the budget stops it. Returns the last reply."""
     budget.reset()
     logger.start_run()
 
     # inner loop makes tool calls
     reply = None
-    step_number = 0
+    step_number = start_step
     while True:
         # tool limit skipped here so the model can still answer from the tool results it already has
         (constraints_violated, issues) = check_budget_violated(
@@ -125,20 +125,45 @@ def run_task(messages, client, budget, logger, task_id):
     return reply
 
 
+def resume():
+    # resumes the task if agent was cut off mid way - durable execution
+    # rebuilds messages
+    row = retrieve_last_task()
+    if row is None:
+        return None  # nothing unfinished to resume
+    (task_id, prompt) = row
+    saved = build_steps_from_task(task_id=task_id)
+    last_step_number = len(saved)
+
+    return (task_id, saved, prompt, last_step_number)
+
+
 def main():
     config = Config(25, 10, 120.0, 2000)
     budget = Budget(config)
     logger = Logger("logs/run.jsonl")
     client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-    messages = []
     create_tables()
 
     # outer loop asks questions
     while True:
         my_input = input("> ")
-        messages.append({"role": "user", "content": my_input})
-        task_id = add_task(my_input, "running")
-        reply = run_task(messages, client, budget, logger, task_id)
+        if my_input == "resume":
+            resumed = resume()
+            if resumed is None:
+                print("Nothing to resume: every task is finished.")
+                continue
+            (task_id, saved, prompt, last_step_number) = resumed
+            messages = [{"role": "user", "content": prompt}] + saved
+            reply = run_task(
+                messages, client, budget, logger, task_id, start_step=last_step_number
+            )
+        else:
+            messages = [{"role": "user", "content": my_input}]
+            task_id = add_task(my_input, "running")
+            reply = run_task(messages, client, budget, logger, task_id)
+        # only reached if run_task returned; a crash leaves the task 'running' so it can be resumed
+        update_task_status(task_id, "done")
         if reply is not None and reply.content is not None:
             print(reply.content)
 
