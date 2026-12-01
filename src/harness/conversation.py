@@ -41,13 +41,14 @@ def check_budget_violated(budget, include_tool_calls=True):
     return (constraints_violated, issues)
 
 
-def run_task(messages, client, budget, logger):
+def run_task(messages, client, budget, logger, task_id):
     """Run the agent loop until the model answers or the budget stops it. Returns the last reply."""
     budget.reset()
     logger.start_run()
 
     # inner loop makes tool calls
     reply = None
+    step_number = 0
     while True:
         # tool limit skipped here so the model can still answer from the tool results it already has
         (constraints_violated, issues) = check_budget_violated(
@@ -68,6 +69,14 @@ def run_task(messages, client, budget, logger):
             budget,
             tokens=response.usage.total_tokens,
             finish_reason=response.choices[0].finish_reason,
+        )
+        step_number += 1
+        add_step(
+            task_id=task_id,
+            step_number=step_number,
+            kind="model_reply",
+            content=reply.model_dump(exclude_none=True),
+            tokens=response.usage.total_tokens,
         )
         messages.append(reply)
 
@@ -100,6 +109,14 @@ def run_task(messages, client, budget, logger):
                     "content": content,
                 }
             )
+            step_number += 1
+            add_step(
+                task_id=task_id,
+                step_number=step_number,
+                kind="tool_result",
+                content=messages[-1],  # whole message so resume can rebuild it
+                tokens=None,
+            )
 
         if constraints_violated:
             logger.log(LogKind.STOP, budget, reason=issues)
@@ -120,7 +137,8 @@ def main():
     while True:
         my_input = input("> ")
         messages.append({"role": "user", "content": my_input})
-        reply = run_task(messages, client, budget, logger)
+        task_id = add_task(my_input, "running")
+        reply = run_task(messages, client, budget, logger, task_id)
         if reply is not None and reply.content is not None:
             print(reply.content)
 
