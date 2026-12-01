@@ -66,4 +66,21 @@ tools: list[ChatCompletionToolParam] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": "Run Python code in a fresh, isolated container and return what it printed. Use print() to show results. No internet access.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "The python code to run.",
+                    },
+                },
+                "required": ["code"],
+            },
+        },
+    },
 ]

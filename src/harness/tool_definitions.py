@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from .tools import *
+from .sandbox import run_python as rp
 
 WORKSPACE = Path("workspace").resolve()
 
@@ -38,11 +39,16 @@ def edit_file(name, old_text, new_text):
     pass
 
 
+def run_python(code):
+    return rp(code)
+
+
 available_functions = {
     "add": add,
     "list_files": list_files,
     "read_file": read_file,
     "write_file": write_file,
+    "run_python": run_python,
     # add more tools here as you build them
 }
 
