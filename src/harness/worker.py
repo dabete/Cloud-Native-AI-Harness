@@ -4,7 +4,7 @@ import time
 from groq import Groq
 from .budget_enforcement import Budget
 from .config import Config
-from .conversation import run_task
+from .conversation import run_task, resume
 from .database import *
 from .logger import Logger
 
@@ -35,7 +35,9 @@ def main():
 
         (task_id, prompt) = task
         print(f"Running task {task_id}")
-        messages = [{"role": "user", "content": prompt}]
+        # a new task has no saved steps, so this is a fresh start; a reaped task carries on
+        (saved, last_step_number, models_last_reply) = resume(task_id)
+        messages = [{"role": "user", "content": prompt}] + saved
 
         # heartbeat on a separate thread
         stop = threading.Event()
@@ -43,7 +45,15 @@ def main():
         thread.start()
 
         try:
-            run_task(messages, client, budget, logger, task_id)
+            run_task(
+                messages,
+                client,
+                budget,
+                logger,
+                task_id,
+                start_step=last_step_number,
+                pending_reply=models_last_reply,
+            )
             update_task_status(task_id, "done")
         except Exception as e:
             print(f"Task {task_id} failed: {e}")

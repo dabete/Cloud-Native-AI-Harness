@@ -135,13 +135,9 @@ def run_task(
     return reply
 
 
-def resume():
+def resume(task_id):
     # resumes the task if agent was cut off mid way - durable execution
-    # rebuilds messages
-    row = retrieve_last_task()
-    if row is None:
-        return None  # nothing unfinished to resume
-    (task_id, prompt) = row
+    # rebuilds messages; a task with no saved steps comes back empty, which is a fresh start
     saved = build_steps_from_task(task_id=task_id)
     models_last_reply = None
     for i in range(len(saved) - 1, -1, -1):
@@ -150,7 +146,7 @@ def resume():
             break
     last_step_number = len(saved)
 
-    return (task_id, saved, prompt, last_step_number, models_last_reply)
+    return (saved, last_step_number, models_last_reply)
 
 
 def main():
@@ -164,11 +160,12 @@ def main():
     while True:
         my_input = input("> ")
         if my_input == "resume":
-            resumed = resume()
-            if resumed is None:
+            row = retrieve_last_task()
+            if row is None:
                 print("Nothing to resume: every task is finished.")
                 continue
-            (task_id, saved, prompt, last_step_number, models_last_reply) = resumed
+            (task_id, prompt) = row
+            (saved, last_step_number, models_last_reply) = resume(task_id)
             messages = [{"role": "user", "content": prompt}] + saved
             reply = run_task(
                 messages,
