@@ -1,0 +1,14 @@
+{
+  "1_workers": {
+    "seconds": 325.9,
+    "failed": 0
+  },
+  "2_workers": {
+    "seconds": 231.8,
+    "failed": 0
+  },
+  "4_workers": {
+    "seconds": 230.4,
+    "failed": 0
+  }
+}

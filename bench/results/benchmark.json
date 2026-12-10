@@ -1,0 +1,189 @@
+{
+  "summary": {
+    "success_rate": 0.95,
+    "avg_steps": 3.6,
+    "avg_tokens": 1125.65
+  },
+  "tasks": [
+    {
+      "task": "add_large",
+      "id": 70,
+      "passed": true,
+      "steps": 3,
+      "tokens": 714,
+      "status": "done",
+      "answer": "The sum of\u202f48213\u202fand\u202f91877\u202fis\u202f**140,090**."
+    },
+    {
+      "task": "add_chain",
+      "id": 71,
+      "passed": true,
+      "steps": 7,
+      "tokens": 2070,
+      "status": "done",
+      "answer": "17 + 25 = **42**  \n42 + 33 = **75**  \n75 + 41 = **116**"
+    },
+    {
+      "task": "fibonacci_answer",
+      "id": 72,
+      "passed": true,
+      "steps": 3,
+      "tokens": 869,
+      "status": "done",
+      "answer": "The 20th Fibonacci number (with the 1st and 2nd both equal to 1) is:\n\n**6765**"
+    },
+    {
+      "task": "fibonacci_file",
+      "id": 73,
+      "passed": true,
+      "steps": 3,
+      "tokens": 1077,
+      "status": "done",
+      "answer": "The file **t4_fib.txt** has been created with the 20th Fibonacci number:\n\n```\n6765\n```\n"
+    },
+    {
+      "task": "primes_below_1000",
+      "id": 74,
+      "passed": true,
+      "steps": 3,
+      "tokens": 1162,
+      "status": "done",
+      "answer": "There are **168** prime numbers below 1000."
+    },
+    {
+      "task": "digit_sum",
+      "id": 75,
+      "passed": true,
+      "steps": 3,
+      "tokens": 761,
+      "status": "done",
+      "answer": "The sum of the digits of\u202f\\(2^{100}\\) is **115**."
+    },
+    {
+      "task": "write_exact",
+      "id": 76,
+      "passed": true,
+      "steps": 3,
+      "tokens": 761,
+      "status": "done",
+      "answer": "The file `t7_hello.txt` has been created with the requested content."
+    },
+    {
+      "task": "write_lines",
+      "id": 77,
+      "passed": true,
+      "steps": 3,
+      "tokens": 827,
+      "status": "done",
+      "answer": "The file **t8_numbers.txt** has been created with the numbers 1 to 10, each on its own line."
+    },
+    {
+      "task": "write_then_read",
+      "id": 78,
+      "passed": true,
+      "steps": 9,
+      "tokens": 2624,
+      "status": "done",
+      "answer": "The sum of the numbers in `t9_a.txt` and `t9_b.txt` is **42**."
+    },
+    {
+      "task": "reverse_to_file",
+      "id": 79,
+      "passed": false,
+      "steps": 1,
+      "tokens": 2362,
+      "status": "done",
+      "answer": ""
+    },
+    {
+      "task": "power_of_two",
+      "id": 80,
+      "passed": true,
+      "steps": 3,
+      "tokens": 758,
+      "status": "done",
+      "answer": "The result of \\(2^{32}\\) is:\n```\n4294967296\n```\n"
+    },
+    {
+      "task": "factorial",
+      "id": 81,
+      "passed": true,
+      "steps": 3,
+      "tokens": 759,
+      "status": "done",
+      "answer": "15\u202f! =\u202f1307674368000"
+    },
+    {
+      "task": "sorted_lines",
+      "id": 82,
+      "passed": true,
+      "steps": 3,
+      "tokens": 835,
+      "status": "done",
+      "answer": "The file `t13_colours.txt` has been created with the colors listed alphabetically:\n\n```\nblue\ngreen\nred\n```\n"
+    },
+    {
+      "task": "count_vowels",
+      "id": 83,
+      "passed": true,
+      "steps": 3,
+      "tokens": 801,
+      "status": "done",
+      "answer": "The sentence contains **11** vowels."
+    },
+    {
+      "task": "gcd",
+      "id": 84,
+      "passed": true,
+      "steps": 3,
+      "tokens": 732,
+      "status": "done",
+      "answer": "The greatest common divisor of\u202f1071\u202fand\u202f462 is **21**."
+    },
+    {
+      "task": "json_file",
+      "id": 85,
+      "passed": true,
+      "steps": 3,
+      "tokens": 945,
+      "status": "done",
+      "answer": "The file `t16_user.json` has been created with the following content:\n\n```json\n{\"name\":\"Ada\",\"age\":36}\n```\n"
+    },
+    {
+      "task": "multiples_3_or_5",
+      "id": 86,
+      "passed": true,
+      "steps": 3,
+      "tokens": 868,
+      "status": "done",
+      "answer": "The sum of all multiples of 3 or 5 below\u202f1000 is **233,168**."
+    },
+    {
+      "task": "overwrite_file",
+      "id": 87,
+      "passed": true,
+      "steps": 5,
+      "tokens": 1416,
+      "status": "done",
+      "answer": "File `t18_note.txt` has been created with the word **draft** and then overwritten to contain only the word **final**."
+    },
+    {
+      "task": "median_to_file",
+      "id": 88,
+      "passed": true,
+      "steps": 3,
+      "tokens": 935,
+      "status": "done",
+      "answer": "41"
+    },
+    {
+      "task": "decimal_sum_to_file",
+      "id": 89,
+      "passed": true,
+      "steps": 5,
+      "tokens": 1237,
+      "status": "done",
+      "answer": "The sum has been written to `t20_sum.txt`."
+    }
+  ]
+}

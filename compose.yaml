@@ -4,6 +4,8 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: harness
+    ports:
+      - "5434:5432"  # lets the bench/ scripts read results from your computer
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -28,8 +30,10 @@ services:
       env_file: .env
       environment:
         DATABASE_URL: "dbname=harness user=postgres password=postgres host=db port=5432"
+        DURABLE: ${DURABLE:-1}  # 0 only for the crash benchmark's comparison run
       volumes:
         - /var/run/docker.sock:/var/run/docker.sock
+        - workspace:/app/workspace  # shared, so a resumed task still sees files written before the crash
       deploy:
         replicas: 3
       restart: unless-stopped
@@ -39,3 +43,4 @@ services:
 
 volumes:
   pgdata:
+  workspace:

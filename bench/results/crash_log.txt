@@ -1,0 +1,24 @@
+--- saving on ---
+{'task_id': 95, 'durable': True, 'killed_after_steps': 8, 'recovery_seconds': 28.834836, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 96, 'durable': True, 'killed_after_steps': 4, 'recovery_seconds': 29.31253, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 97, 'durable': True, 'killed_after_steps': 9, 'recovery_seconds': 28.353034, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 99, 'durable': True, 'killed_after_steps': 8, 'recovery_seconds': 27.878307, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 100, 'durable': True, 'killed_after_steps': 10, 'recovery_seconds': 28.312203, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 101, 'durable': True, 'killed_after_steps': 7, 'recovery_seconds': 29.292447, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 102, 'durable': True, 'killed_after_steps': 4, 'recovery_seconds': 29.189419, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 103, 'durable': True, 'killed_after_steps': 8, 'recovery_seconds': 28.811383, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 104, 'durable': True, 'killed_after_steps': 4, 'recovery_seconds': 29.051878, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 105, 'durable': True, 'killed_after_steps': 4, 'recovery_seconds': 29.129323, 'wasted_tokens': 0, 'correct': True, 'duplicate_tool_calls': 0}
+--- saving off ---
+{'task_id': 106, 'durable': False, 'killed_after_steps': 6, 'recovery_seconds': 29.197714, 'wasted_tokens': 2513, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 107, 'durable': False, 'killed_after_steps': 8, 'recovery_seconds': 28.840163, 'wasted_tokens': 1976, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 108, 'durable': False, 'killed_after_steps': 6, 'recovery_seconds': 29.802645, 'wasted_tokens': 1761, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 109, 'durable': False, 'killed_after_steps': 6, 'recovery_seconds': 28.399176, 'wasted_tokens': 2026, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 110, 'durable': False, 'killed_after_steps': 4, 'recovery_seconds': 29.05627, 'wasted_tokens': 1039, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 111, 'durable': False, 'killed_after_steps': 6, 'recovery_seconds': 29.811867, 'wasted_tokens': 1573, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 112, 'durable': False, 'killed_after_steps': 8, 'recovery_seconds': 28.838679, 'wasted_tokens': 2640, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 113, 'durable': False, 'killed_after_steps': 8, 'recovery_seconds': 27.889941, 'wasted_tokens': 2461, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 114, 'durable': False, 'killed_after_steps': 4, 'recovery_seconds': 29.11489, 'wasted_tokens': 1170, 'correct': True, 'duplicate_tool_calls': 0}
+{'task_id': 115, 'durable': False, 'killed_after_steps': 7, 'recovery_seconds': 29.171182, 'wasted_tokens': 2227, 'correct': True, 'duplicate_tool_calls': 0}
+{'saving_on': {'avg_wasted_tokens': 0.0, 'avg_recovery_seconds': 28.816536000000003, 'all_correct': True, 'duplicate_tool_calls': 0}, 'saving_off': {'avg_wasted_tokens': 1938.6, 'avg_recovery_seconds': 29.012252699999998, 'all_correct': True, 'duplicate_tool_calls': 0}}
+saved bench/results/crash.json

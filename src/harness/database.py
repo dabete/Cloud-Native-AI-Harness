@@ -162,3 +162,8 @@ def reap_tasks():
                 AND locked_at < now() - interval '30 seconds'
             """)
             return cur.rowcount
+
+
+def delete_steps(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        conn.execute("DELETE FROM steps WHERE task_id = %s", (task_id,))

@@ -210,3 +210,29 @@ def test_resume_reuses_saved_tool_results_and_runs_only_the_missing_ones(tmp_pat
     assert ran == ["call_B"]  # A was reused, not run again
     assert len(client.requests) == 1  # the model was not asked again until both answers existed
     assert [m["tool_call_id"] for m in tool_results(client.requests[0])] == ["call_A", "call_B"]
+
+
+def test_retry_outlasts_rate_limits_and_invalid_tool_calls(monkeypatch):
+    import httpx
+    from groq import BadRequestError, RateLimitError
+
+    from harness.conversation import create_with_retry
+
+    response = lambda code: httpx.Response(code, request=httpx.Request("POST", "http://test"))
+    rate_limited = RateLimitError("slow down", response=response(429), body=None)
+    bad_tool_call = BadRequestError("tool_use_failed: missing content", response=response(400), body=None)
+    monkeypatch.setattr("harness.conversation.time.sleep", lambda seconds: None)
+
+    # more failures in a row than the old limit of 5, then a good reply
+    client = FakeClient([answers("ok")])
+    failures = [rate_limited] * 6 + [bad_tool_call]
+    real_create = client._create
+    client.chat.completions.create = lambda **kw: (_ for _ in ()).throw(failures.pop(0)) if failures else real_create(**kw)
+
+    assert create_with_retry(client, messages=[]).choices[0].message.content == "ok"
+
+    # any other bad request is a real bug and must not be retried
+    other = BadRequestError("invalid model", response=response(400), body=None)
+    client.chat.completions.create = lambda **kw: (_ for _ in ()).throw(other)
+    with pytest.raises(BadRequestError):
+        create_with_retry(client, messages=[])

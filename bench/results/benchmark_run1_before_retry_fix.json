@@ -1,0 +1,189 @@
+{
+  "summary": {
+    "success_rate": 0.85,
+    "avg_steps": 3.6,
+    "avg_tokens": 1041.75
+  },
+  "tasks": [
+    {
+      "task": "add_large",
+      "id": 4,
+      "passed": true,
+      "steps": 3,
+      "tokens": 727,
+      "status": "done",
+      "answer": "The sum is **140,090**."
+    },
+    {
+      "task": "add_chain",
+      "id": 5,
+      "passed": true,
+      "steps": 7,
+      "tokens": 1958,
+      "status": "done",
+      "answer": "17 + 25 = 42  \n42 + 33 = 75  \n75 + 41 = **116**"
+    },
+    {
+      "task": "fibonacci_answer",
+      "id": 6,
+      "passed": false,
+      "steps": 3,
+      "tokens": 840,
+      "status": "done",
+      "answer": "The 20th Fibonacci number (with the first two terms both equal to\u202f1) is:\n\n**4181**"
+    },
+    {
+      "task": "fibonacci_file",
+      "id": 7,
+      "passed": true,
+      "steps": 3,
+      "tokens": 1075,
+      "status": "done",
+      "answer": "The file **t4_fib.txt** has been created with the 20th Fibonacci number (6765)."
+    },
+    {
+      "task": "primes_below_1000",
+      "id": 8,
+      "passed": true,
+      "steps": 3,
+      "tokens": 966,
+      "status": "done",
+      "answer": "There are **168** prime numbers below\u202f1000."
+    },
+    {
+      "task": "digit_sum",
+      "id": 9,
+      "passed": true,
+      "steps": 3,
+      "tokens": 827,
+      "status": "done",
+      "answer": "The sum of the digits of\u202f\\(2^{100}\\)\u202fis\u202f**115**."
+    },
+    {
+      "task": "write_exact",
+      "id": 10,
+      "passed": true,
+      "steps": 3,
+      "tokens": 764,
+      "status": "done",
+      "answer": "File `t7_hello.txt` has been created with the requested content."
+    },
+    {
+      "task": "write_lines",
+      "id": 11,
+      "passed": true,
+      "steps": 3,
+      "tokens": 823,
+      "status": "done",
+      "answer": "The file **t8_numbers.txt** has been created with the numbers 1 through 10, each on its own line."
+    },
+    {
+      "task": "write_then_read",
+      "id": 12,
+      "passed": true,
+      "steps": 11,
+      "tokens": 4095,
+      "status": "done",
+      "answer": "The sum of the numbers in `t9_a.txt` and `t9_b.txt` is:\n\n**42**"
+    },
+    {
+      "task": "reverse_to_file",
+      "id": 13,
+      "passed": false,
+      "steps": 2,
+      "tokens": 458,
+      "status": "failed",
+      "answer": ""
+    },
+    {
+      "task": "power_of_two",
+      "id": 14,
+      "passed": true,
+      "steps": 3,
+      "tokens": 744,
+      "status": "done",
+      "answer": "The result of \\(2^{32}\\) is:\n\n```\n4294967296\n```\n"
+    },
+    {
+      "task": "factorial",
+      "id": 15,
+      "passed": true,
+      "steps": 3,
+      "tokens": 727,
+      "status": "done",
+      "answer": "The value of 15\u202ffactorial is:\n\n```\n1307674368000\n```\n"
+    },
+    {
+      "task": "sorted_lines",
+      "id": 16,
+      "passed": true,
+      "steps": 3,
+      "tokens": 883,
+      "status": "done",
+      "answer": "The file `t13_colours.txt` has been created with the colors listed in alphabetical order:\n\n```\nblue\ngreen\nred\n```\n"
+    },
+    {
+      "task": "count_vowels",
+      "id": 17,
+      "passed": true,
+      "steps": 3,
+      "tokens": 861,
+      "status": "done",
+      "answer": "The sentence contains **11 vowels**."
+    },
+    {
+      "task": "gcd",
+      "id": 18,
+      "passed": true,
+      "steps": 3,
+      "tokens": 729,
+      "status": "done",
+      "answer": "The greatest common divisor of 1071 and 462 is **21**."
+    },
+    {
+      "task": "json_file",
+      "id": 19,
+      "passed": false,
+      "steps": 0,
+      "tokens": 0,
+      "status": "failed",
+      "answer": ""
+    },
+    {
+      "task": "multiples_3_or_5",
+      "id": 20,
+      "passed": true,
+      "steps": 3,
+      "tokens": 816,
+      "status": "done",
+      "answer": "The sum of all multiples of 3 or 5 below\u202f1000 is **233,168**."
+    },
+    {
+      "task": "overwrite_file",
+      "id": 21,
+      "passed": true,
+      "steps": 5,
+      "tokens": 1319,
+      "status": "done",
+      "answer": "The file `t18_note.txt` has been created and then overwritten as requested."
+    },
+    {
+      "task": "median_to_file",
+      "id": 22,
+      "passed": true,
+      "steps": 3,
+      "tokens": 931,
+      "status": "done",
+      "answer": "41"
+    },
+    {
+      "task": "decimal_sum_to_file",
+      "id": 23,
+      "passed": true,
+      "steps": 5,
+      "tokens": 1292,
+      "status": "done",
+      "answer": "2000.0"
+    }
+  ]
+}

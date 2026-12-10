@@ -8,17 +8,19 @@ from .budget_enforcement import Budget
 from .database import *
 
 from groq import Groq
-from groq import RateLimitError
+from groq import BadRequestError, RateLimitError
 from groq.types.chat import ChatCompletionMessage
 from .logger import Logger
 from .logger import LogKind
 
 MODEL = "openai/gpt-oss-20b"
+# several workers share one per-minute token limit, so allow enough tries to outlast a minute
+MAX_TRIES = 10
 
 
 # helper method
 def create_with_retry(client, **kwargs):
-    for attempt in range(5):
+    for attempt in range(MAX_TRIES):
         try:
             return client.chat.completions.create(**kwargs)
         except RateLimitError as e:
@@ -28,7 +30,12 @@ def create_with_retry(client, **kwargs):
             )  # if no wait then use exponential backoff
             print(f"Rate limited, waiting {wait}s...")
             time.sleep(wait)
-    raise RuntimeError("Still rate limited after 5 tries")
+        except BadRequestError as e:
+            # the model wrote a tool call that doesn't match the tool's schema; asking again usually fixes it
+            if "tool_use_failed" not in str(e):
+                raise
+            print("Model wrote an invalid tool call, asking again...")
+    raise RuntimeError(f"Model call still failing after {MAX_TRIES} tries")
 
 
 def check_budget_violated(budget, include_tool_calls=True):
