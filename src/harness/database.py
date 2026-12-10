@@ -45,6 +45,25 @@ def add_task(prompt, status):
             return cur.fetchone()[0]
 
 
+def claim_task():
+
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE tasks SET status = 'running'
+                WHERE id = (
+                    SELECT id FROM tasks
+                    WHERE status = 'pending'
+                    ORDER BY id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING id, prompt
+            """)
+
+            return cur.fetchone()
+
+
 def add_step(task_id, step_number, kind, content, tokens):
 
     with psycopg.connect(DB_URL) as conn:
