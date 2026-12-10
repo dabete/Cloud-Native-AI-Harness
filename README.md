@@ -1,3 +1,19 @@
+# Cloud-Native AI Harness
+
+## Run it
+
+```
+docker compose up --build
+```
+
+Before the first run, create a `.env` file in this folder with your Groq API key:
+
+```
+GROQ_API_KEY=your-key-here
+```
+
+Then open http://localhost:8000/docs to submit a task and check its status.
+
 ## Security trade-off: the Docker socket
 
 Workers run inside containers, but `run_python` needs to start a new sandbox container
