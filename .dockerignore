@@ -1,0 +1,6 @@
+.env
+.venv
+.git
+logs
+workspace
+__pycache__
