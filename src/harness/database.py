@@ -145,3 +145,14 @@ def heartbeat(task_id):
                 "UPDATE tasks SET locked_at = now() WHERE id = %s",
                 (task_id,),
             )
+
+
+def reap_tasks():
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE tasks SET status = 'pending'
+                WHERE status = 'running'
+                AND locked_at < now() - interval '30 seconds'
+            """)
+            return cur.rowcount

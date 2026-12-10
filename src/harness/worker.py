@@ -23,6 +23,11 @@ def main():
     create_tables()
 
     while True:
+        # reap tasks
+        reaped = reap_tasks()
+        if reaped:
+            print(f"Put {reaped} stuck task(s) back to pending")
+
         task = claim_task()
         if task is None:
             time.sleep(1)
