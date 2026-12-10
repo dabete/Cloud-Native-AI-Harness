@@ -9,6 +9,7 @@ from .database import *
 
 from groq import Groq
 from groq import RateLimitError
+from groq.types.chat import ChatCompletionMessage
 from .logger import Logger
 from .logger import LogKind
 
@@ -41,7 +42,9 @@ def check_budget_violated(budget, include_tool_calls=True):
     return (constraints_violated, issues)
 
 
-def run_task(messages, client, budget, logger, task_id, start_step=0):
+def run_task(
+    messages, client, budget, logger, task_id, start_step=0, pending_reply=None
+):
     """Run the agent loop until the model answers or the budget stops it. Returns the last reply."""
     budget.reset()
     logger.start_run()
@@ -58,27 +61,32 @@ def run_task(messages, client, budget, logger, task_id, start_step=0):
             logger.log(LogKind.STOP, budget, reason=issues)
             break
 
-        budget.increment_llm_calls()
-        response = create_with_retry(
-            client, messages=messages, tools=tools, model=MODEL
-        )
-        reply = response.choices[0].message
-        budget.update_tokens(response.usage.total_tokens)
-        logger.log(
-            LogKind.MODEL_CALL,
-            budget,
-            tokens=response.usage.total_tokens,
-            finish_reason=response.choices[0].finish_reason,
-        )
-        step_number += 1
-        add_step(
-            task_id=task_id,
-            step_number=step_number,
-            kind="model_reply",
-            content=reply.model_dump(exclude_none=True),
-            tokens=response.usage.total_tokens,
-        )
-        messages.append(reply)
+        if pending_reply is not None:
+            # resumed: finish the model's last request before asking it anything new
+            reply = pending_reply
+            pending_reply = None
+        else:
+            budget.increment_llm_calls()
+            response = create_with_retry(
+                client, messages=messages, tools=tools, model=MODEL
+            )
+            reply = response.choices[0].message
+            budget.update_tokens(response.usage.total_tokens)
+            logger.log(
+                LogKind.MODEL_CALL,
+                budget,
+                tokens=response.usage.total_tokens,
+                finish_reason=response.choices[0].finish_reason,
+            )
+            step_number += 1
+            add_step(
+                task_id=task_id,
+                step_number=step_number,
+                kind="model_reply",
+                content=reply.model_dump(exclude_none=True),
+                tokens=response.usage.total_tokens,
+            )
+            messages.append(reply)
 
         if not reply.tool_calls:
             logger.log(LogKind.STOP, budget, reason="done")
@@ -87,6 +95,8 @@ def run_task(messages, client, budget, logger, task_id, start_step=0):
         # check once per batch: every tool call must get a result or the API rejects the history
         (constraints_violated, issues) = check_budget_violated(budget)
         for tool_call in reply.tool_calls:
+            if fetch_saved_result(task_id, tool_call.id) is not None:
+                continue  # already ran before a crash, and resume put it back in messages
             if constraints_violated:
                 content = "Not run: budget exceeded"
             else:
@@ -133,9 +143,14 @@ def resume():
         return None  # nothing unfinished to resume
     (task_id, prompt) = row
     saved = build_steps_from_task(task_id=task_id)
+    models_last_reply = None
+    for i in range(len(saved) - 1, -1, -1):
+        if saved[i]["role"] == "assistant":
+            models_last_reply = ChatCompletionMessage.model_validate(saved[i])
+            break
     last_step_number = len(saved)
 
-    return (task_id, saved, prompt, last_step_number)
+    return (task_id, saved, prompt, last_step_number, models_last_reply)
 
 
 def main():
@@ -153,10 +168,16 @@ def main():
             if resumed is None:
                 print("Nothing to resume: every task is finished.")
                 continue
-            (task_id, saved, prompt, last_step_number) = resumed
+            (task_id, saved, prompt, last_step_number, models_last_reply) = resumed
             messages = [{"role": "user", "content": prompt}] + saved
             reply = run_task(
-                messages, client, budget, logger, task_id, start_step=last_step_number
+                messages,
+                client,
+                budget,
+                logger,
+                task_id,
+                start_step=last_step_number,
+                pending_reply=models_last_reply,
             )
         else:
             messages = [{"role": "user", "content": my_input}]

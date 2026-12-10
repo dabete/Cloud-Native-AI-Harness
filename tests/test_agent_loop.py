@@ -4,6 +4,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from groq.types.chat import ChatCompletionMessage
+
+import harness.conversation as conversation
 
 from harness.budget_enforcement import Budget
 from harness.config import Config
@@ -15,15 +18,11 @@ from harness.logger import Logger
 
 
 def tool_call(call_id, name, args):
-    return SimpleNamespace(
-        id=call_id,
-        type="function",
-        function=SimpleNamespace(name=name, arguments=json.dumps(args)),
-    )
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
 def asks_for_tools(*calls):
-    message = SimpleNamespace(role="assistant", content=None, tool_calls=list(calls))
+    message = ChatCompletionMessage.model_validate({"role": "assistant", "tool_calls": list(calls)})
     return SimpleNamespace(
         choices=[SimpleNamespace(message=message, finish_reason="tool_calls")],
         usage=SimpleNamespace(total_tokens=10),
@@ -31,7 +30,7 @@ def asks_for_tools(*calls):
 
 
 def answers(text):
-    message = SimpleNamespace(role="assistant", content=text, tool_calls=None)
+    message = ChatCompletionMessage.model_validate({"role": "assistant", "content": text})
     return SimpleNamespace(
         choices=[SimpleNamespace(message=message, finish_reason="stop")],
         usage=SimpleNamespace(total_tokens=10),
@@ -66,6 +65,28 @@ class AlwaysWantsATool(FakeClient):
         return asks_for_tools(tool_call(f"call_{self.calls}", "add", {"a": 1, "b": 1}))
 
 
+# ---------- fake database ----------
+
+
+@pytest.fixture(autouse=True)
+def saved_steps(monkeypatch):
+    """Replaces Postgres with a list, so tests stay offline. Each item is (task_id, content)."""
+    steps = []
+
+    def fake_add_step(task_id, step_number, kind, content, tokens):
+        steps.append((task_id, content))
+
+    def fake_fetch_saved_result(task_id, tool_id):
+        for saved_task_id, content in steps:
+            if saved_task_id == task_id and content.get("tool_call_id") == tool_id:
+                return (content,)
+        return None
+
+    monkeypatch.setattr(conversation, "add_step", fake_add_step)
+    monkeypatch.setattr(conversation, "fetch_saved_result", fake_fetch_saved_result)
+    return steps
+
+
 # ---------- helpers ----------
 
 
@@ -94,7 +115,7 @@ def test_runs_requested_tool_and_returns_final_answer(tmp_path):
     )
     messages = [{"role": "user", "content": "What is 1234 + 5678?"}]
 
-    reply = run_task(messages, client, make_budget(), Logger(log_path))
+    reply = run_task(messages, client, make_budget(), Logger(log_path), task_id=1)
 
     assert reply.content == "The answer is 6912."
     assert len(client.requests) == 2
@@ -119,7 +140,7 @@ def test_budget_stops_a_model_that_never_finishes(tmp_path):
     client = AlwaysWantsATool()
     messages = [{"role": "user", "content": "Keep adding forever."}]
 
-    run_task(messages, client, make_budget(max_llm_calls=3), Logger(log_path))
+    run_task(messages, client, make_budget(max_llm_calls=3), Logger(log_path), task_id=1)
 
     # the limit is a hard cap on model calls
     assert client.calls == 3
@@ -153,7 +174,7 @@ def test_tool_errors_go_back_to_the_model_instead_of_crashing(tmp_path, bad_call
     client = FakeClient([asks_for_tools(bad_call), answers("Sorry, I couldn't do that.")])
     messages = [{"role": "user", "content": "Do something bad."}]
 
-    reply = run_task(messages, client, make_budget(), Logger(log_path))
+    reply = run_task(messages, client, make_budget(), Logger(log_path), task_id=1)
 
     # the loop survived and the model got to respond to the error
     assert reply.content == "Sorry, I couldn't do that."
@@ -165,3 +186,27 @@ def test_tool_errors_go_back_to_the_model_instead_of_crashing(tmp_path, bad_call
     tool_lines = [e for e in read_log(log_path) if e["kind"] == "TOOL_CALL"]
     assert len(tool_lines) == 1
     assert tool_lines[0]["error"].startswith("Error:")
+
+
+def test_resume_reuses_saved_tool_results_and_runs_only_the_missing_ones(tmp_path, saved_steps, monkeypatch):
+    # before the crash: the model asked for A and B, but only A's result was saved
+    request = asks_for_tools(
+        tool_call("call_A", "add", {"a": 1, "b": 2}),
+        tool_call("call_B", "add", {"a": 3, "b": 4}),
+    ).choices[0].message
+    a_result = {"role": "tool", "tool_call_id": "call_A", "name": "add", "content": "3"}
+    saved_steps.append((1, a_result))
+    messages = [{"role": "user", "content": "Add 1+2 and 3+4."}, request, a_result]
+
+    ran = []
+    real_execute = conversation.execute_tool_call
+    monkeypatch.setattr(conversation, "execute_tool_call", lambda tc: ran.append(tc.id) or real_execute(tc))
+    client = FakeClient([answers("3 and 7")])
+
+    reply = run_task(messages, client, make_budget(), Logger(tmp_path / "run.jsonl"), task_id=1,
+                     start_step=2, pending_reply=request)
+
+    assert reply.content == "3 and 7"
+    assert ran == ["call_B"]  # A was reused, not run again
+    assert len(client.requests) == 1  # the model was not asked again until both answers existed
+    assert [m["tool_call_id"] for m in tool_results(client.requests[0])] == ["call_A", "call_B"]

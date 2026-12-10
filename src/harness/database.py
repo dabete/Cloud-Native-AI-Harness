@@ -87,3 +87,16 @@ def build_steps_from_task(task_id):
                 (task_id,),
             )
             return [row[0] for row in cur.fetchall()]
+
+
+def fetch_saved_result(task_id, tool_id):
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT content FROM steps where task_id = %s AND content->>'tool_call_id' = %s
+            """,
+                (task_id, tool_id),
+            )
+
+            return cur.fetchone()
