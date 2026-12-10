@@ -1,7 +1,13 @@
+import os
+
 import psycopg
 from psycopg.types.json import Jsonb
 
-DB_URL = "dbname=harness user=postgres password=postgres host=localhost port=5433"
+# compose sets DATABASE_URL; running by hand falls back to the harness-db container
+DB_URL = os.environ.get(
+    "DATABASE_URL",
+    "dbname=harness user=postgres password=postgres host=localhost port=5433",
+)
 
 
 def create_tables():
