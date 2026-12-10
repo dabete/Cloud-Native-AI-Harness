@@ -59,6 +59,19 @@ def add_step(task_id, step_number, kind, content, tokens):
             )
 
 
+def get_task(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, prompt, status FROM tasks WHERE id = %s
+            """,
+                (task_id,),
+            )
+
+            return cur.fetchone()
+
+
 def retrieve_last_task():
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
