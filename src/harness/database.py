@@ -20,6 +20,10 @@ def create_tables():
             """)
 
             cur.execute("""
+                ALTER TABLE tasks ADD COLUMN IF NOT EXISTS locked_at timestamptz
+            """)
+
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS steps (
                     task_id integer NOT NULL REFERENCES tasks(id),
                     step_number integer NOT NULL,
@@ -50,7 +54,7 @@ def claim_task():
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                UPDATE tasks SET status = 'running'
+                UPDATE tasks SET status = 'running', locked_at = now()
                 WHERE id = (
                     SELECT id FROM tasks
                     WHERE status = 'pending'
@@ -132,3 +136,12 @@ def fetch_saved_result(task_id, tool_id):
             )
 
             return cur.fetchone()
+
+
+def heartbeat(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE tasks SET locked_at = now() WHERE id = %s",
+                (task_id,),
+            )

@@ -1,3 +1,4 @@
+import threading
 import os
 import time
 from groq import Groq
@@ -6,6 +7,11 @@ from .config import Config
 from .conversation import run_task
 from .database import *
 from .logger import Logger
+
+
+def heartbeat_loop(task_id, stop):
+    while not stop.wait(5):
+        heartbeat(task_id)
 
 
 def main():
@@ -25,12 +31,21 @@ def main():
         (task_id, prompt) = task
         print(f"Running task {task_id}")
         messages = [{"role": "user", "content": prompt}]
+
+        # heartbeat on a separate thread
+        stop = threading.Event()
+        thread = threading.Thread(target=heartbeat_loop, args=(task_id, stop))
+        thread.start()
+
         try:
             run_task(messages, client, budget, logger, task_id)
             update_task_status(task_id, "done")
         except Exception as e:
             print(f"Task {task_id} failed: {e}")
             update_task_status(task_id, "failed")
+        finally:
+            stop.set()
+            thread.join()
 
 
 if __name__ == "__main__":
