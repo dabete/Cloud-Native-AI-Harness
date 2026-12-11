@@ -1,5 +1,44 @@
 # Cloud-Native AI Harness
 
+An AI agent runtime where tasks survive crashes. You submit a task over HTTP, a pool of
+workers runs it with an LLM and real tools, and every step is saved to PostgreSQL. If a
+worker dies halfway through, another worker picks the task up and carries on from the
+last saved step, without running any tool twice or paying for finished work again.
+
+Built from scratch in Python, without agent frameworks, to understand every layer.
+
+**Highlights** (measured, details in [Results](#results)):
+- **0 tokens of finished work redone per crash**, down from 1,939 without step saving, across 10 random worker kills
+- **~29 s recovery** after a worker dies
+- **95% success** on a 20-task benchmark, averaging 3.6 steps per task
+- Model-written code runs in **throwaway containers with no network**, 256 MB memory, 1 CPU and a 10 s limit
+
+## How it works
+
+```mermaid
+flowchart LR
+    You -->|POST /tasks| API[FastAPI service]
+    API -->|saves task as pending| DB[(PostgreSQL<br/>queue + every step)]
+    DB <-->|claim task, save each step| W[Workers x3]
+    W <-->|next step?| LLM[Groq LLM]
+    W -->|run code| S[Sandbox containers<br/>no network, 10 s limit]
+```
+
+- **Agent loop:** the model either answers or asks for a tool. The worker runs the tool,
+  sends back the result, and repeats until the task is done or a budget (tokens, time,
+  calls) runs out.
+- **Queue:** workers claim tasks with `FOR UPDATE SKIP LOCKED`, so two workers never
+  get the same task.
+- **Durable execution:** every model reply and tool result is saved the moment it happens.
+  Before running a tool, the worker checks whether that tool call's result is already saved.
+- **Crash recovery:** a running worker updates a heartbeat every 5 seconds. A reaper puts
+  any task whose heartbeat is older than 30 seconds back in the queue, and the next worker
+  resumes it from its saved steps.
+- **Sandbox:** code from the model runs in a fresh Docker container that is deleted afterwards.
+
+**Stack:** Python 3.13, PostgreSQL, Docker and Docker Compose, FastAPI, Groq
+(`openai/gpt-oss-20b`), pytest.
+
 ## Run it
 
 ```
