@@ -1,6 +1,6 @@
 # Agent Library: design
 
-**Status: written, awaiting the user's approval.** Do not build until this line says approved.
+**Status: approved by the user on 2026-12-17.**
 
 The user is the architect. Everything under "Design" was chosen or approved by them. For anything new that changes the design, explain the options and let them choose.
 
