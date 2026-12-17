@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from openai import BadRequestError, RateLimitError
+from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.chat import ChatCompletionMessage
 
 import harness.model_client as model_client
@@ -54,6 +54,23 @@ def test_reused_tool_call_ids_are_replaced():
     ids = [call["id"] for call in reply.message["tool_calls"]]
     assert ids[1] == "call_1"  # an unused ID is kept
     assert len({"call_0", *ids}) == 4
+
+
+def test_incomplete_reply_is_completed():
+    # some servers leave out fields the openai library does not require
+    body = {"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"content": None, "tool_calls": [
+        {"type": "function", "function": {"name": "add"}},
+        {"id": "", "type": "function", "function": {"name": "add", "arguments": ""}},
+    ]}}], "usage": {"total_tokens": None}}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    client = OpenAICompatibleClient("http://test/v1", "key", "some-model")
+    client._client = OpenAI(base_url="http://test/v1", api_key="key", http_client=httpx.Client(transport=transport))
+    reply = client.ask([], [])
+    calls = reply.message["tool_calls"]
+    assert reply.message["role"] == "assistant"
+    assert calls[0]["id"] and calls[1]["id"] and calls[0]["id"] != calls[1]["id"]
+    assert [c["function"]["arguments"] for c in calls] == ["{}", "{}"]
+    assert reply.tokens == 0
 
 
 def test_retry_outlasts_rate_limits_and_invalid_tool_calls(monkeypatch):

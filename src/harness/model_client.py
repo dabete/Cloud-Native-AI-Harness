@@ -55,11 +55,13 @@ class OpenAICompatibleClient:
         message = choice.message.model_dump(exclude_none=True)
         # the loop treats a known ID as already done, so a reused ID must be replaced
         used = {c["id"] for m in messages for c in m.get("tool_calls") or []}
+        message["role"] = "assistant"  # some servers leave it out
         for call in message.get("tool_calls", []):
-            if call["id"] in used:
+            call["function"]["arguments"] = call["function"].get("arguments") or "{}"
+            if not call.get("id") or call["id"] in used:
                 call["id"] = uuid4().hex[:9]  # 9 letters/digits: strictest ID format in common services
             used.add(call["id"])
-        tokens = response.usage.total_tokens if response.usage else 0
+        tokens = (response.usage and response.usage.total_tokens) or 0
         return Reply(message, tokens, choice.finish_reason)
 
 

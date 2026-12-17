@@ -52,7 +52,7 @@ GROQ_API_KEY=your-key-here
 ```
 
 To use another AI instead, put these in `.env`. This example is for Ollama running on your own
-computer: `host.docker.internal` is how a container reaches your computer, and the model
+computer: with Docker Desktop, `host.docker.internal` is how a container reaches your own computer, and the model
 must support tools.
 
 ```
