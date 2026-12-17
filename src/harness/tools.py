@@ -1,4 +1,4 @@
-from groq.types.chat import ChatCompletionToolParam
+from openai.types.chat import ChatCompletionToolParam
 
 tools: list[ChatCompletionToolParam] = [
     {

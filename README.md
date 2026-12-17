@@ -20,7 +20,7 @@ flowchart LR
     You -->|POST /tasks| API[FastAPI service]
     API -->|saves task as pending| DB[(PostgreSQL<br/>queue + every step)]
     DB <-->|claim task, save each step| W[Workers x3]
-    W <-->|next step?| LLM[Groq LLM]
+    W <-->|next step?| LLM[any OpenAI-compatible AI]
     W -->|run code| S[Sandbox containers<br/>no network, 10 s limit]
 ```
 
@@ -36,8 +36,8 @@ flowchart LR
   resumes it from its saved steps.
 - **Sandbox:** code from the model runs in a fresh Docker container that is deleted afterwards.
 
-**Stack:** Python 3.13, PostgreSQL, Docker and Docker Compose, FastAPI, Groq
-(`openai/gpt-oss-20b`), pytest.
+**Stack:** Python 3.13, PostgreSQL, Docker and Docker Compose, FastAPI, any OpenAI-compatible AI
+(Groq's `openai/gpt-oss-20b` by default), pytest.
 
 ## Run it
 
@@ -49,6 +49,16 @@ Before the first run, create a `.env` file in this folder with your Groq API key
 
 ```
 GROQ_API_KEY=your-key-here
+```
+
+To use another AI instead, put these in `.env`. This example is for Ollama running on your own
+computer: `host.docker.internal` is how a container reaches your computer, and the model
+must support tools.
+
+```
+AI_BASE_URL=http://host.docker.internal:11434/v1
+AI_API_KEY=only-if-your-AI-needs-one
+AI_MODEL=the-model-name
 ```
 
 Then open http://localhost:8000/docs to submit a task and check its status.

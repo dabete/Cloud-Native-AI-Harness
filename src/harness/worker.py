@@ -1,12 +1,12 @@
 import threading
 import os
 import time
-from groq import Groq
 from .budget_enforcement import Budget
 from .config import Config
 from .conversation import run_task, resume
 from .database import *
 from .logger import Logger
+from .model_client import client_from_env
 
 
 def heartbeat_loop(task_id, stop):
@@ -23,7 +23,7 @@ def main():
     durable = os.environ.get("DURABLE", "1") != "0"
     budget = Budget(config)
     logger = Logger("logs/run.jsonl")
-    client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+    client = client_from_env()
     create_tables()
 
     while True:
