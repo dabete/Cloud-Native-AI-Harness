@@ -1,4 +1,6 @@
+import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
@@ -7,6 +9,8 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 # several workers share one per-minute token limit, so allow enough tries to outlast a minute
 MAX_TRIES = 10
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_MODEL = "openai/gpt-oss-20b"
 
 
 @dataclass
@@ -57,3 +61,25 @@ class OpenAICompatibleClient:
             used.add(call["id"])
         tokens = response.usage.total_tokens if response.usage else 0
         return Reply(message, tokens, choice.finish_reason)
+
+
+def ai_settings(env: Mapping[str, str]) -> tuple[str, str, str]:
+    # Docker Compose passes unset variables as empty strings, so "" counts as missing
+    def get(name: str) -> str | None:
+        return env.get(name) or None
+
+    base_url = get("AI_BASE_URL")
+    if base_url is None:
+        # Groq's key must never go to another address, so it is only used with Groq's own
+        key = get("AI_API_KEY") or get("GROQ_API_KEY")
+        if key is None:
+            raise ValueError("AI_API_KEY is missing: add it to the .env file")
+        return GROQ_BASE_URL, key, get("AI_MODEL") or GROQ_MODEL
+    model = get("AI_MODEL")
+    if model is None:
+        raise ValueError("AI_MODEL is missing: add it to the .env file")
+    return base_url, get("AI_API_KEY") or "not-needed", model
+
+
+def client_from_env() -> OpenAICompatibleClient:
+    return OpenAICompatibleClient(*ai_settings(os.environ))
