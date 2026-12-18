@@ -64,6 +64,7 @@ Edits the user makes after the task starts are not seen by the Coder.
 ### Approving
 
 - Approved changes go straight into the user's files, uncommitted, as if they had typed them.
+- A clash means both changed the same lines, or lines right next to each other. Edits to different parts of the same file are both kept. (Chosen by the user on 2026-12-18.)
 - If the user's newer edits clash with the Coder's, change nothing in the real project. Send the task back to the Coder with the newer version so it fits its changes around them, then ask for approval again.
 
 ### AI connection
