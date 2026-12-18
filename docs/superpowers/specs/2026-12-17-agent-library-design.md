@@ -56,6 +56,8 @@ Each later stage gets its own design. Planner and Reviewer agents come some time
 
 Edits the user makes after the task starts are not seen by the Coder.
 
+Starting a task makes the copy automatically; the user never does it by hand. Until the Coder can edit copies, making a copy, showing changes and approving are actions on the existing `/docs` page. (Chosen by the user on 2026-12-18.)
+
 ### Save points and crashes
 
 - Commit in the copy after each step that changes files, and store the commit ID with the saved step.
