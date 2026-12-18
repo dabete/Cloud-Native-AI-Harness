@@ -12,7 +12,7 @@ Prove that the user's real files are safe before an AI edits anything. It fails 
 
 On the `/docs` page:
 
-1. **Make a copy** of a project by its folder name. Gives back the copy's ID.
+1. **Make a copy** of the project the app is pointed at. Gives back the copy's ID.
 2. **Show changes** made in a copy.
 3. **Approve** them. They appear in the real project, uncommitted.
 
@@ -23,8 +23,8 @@ To test, the user edits a file in the copy through Docker Desktop, playing the C
 - A clash means the same lines, or lines right next to each other. A clash shows a message naming the files and changes nothing.
 - Actions live on the `/docs` page.
 - Copies live in Docker's own storage.
-- Only the API service can reach real projects.
-- The app uses the folder set in `.env` as `PROJECTS_DIR`, suggested value `C:\Users\dejap\projects`.
+- Only the API service can reach the real project.
+- The user points the app at one project folder, as with Claude Code, and it works only there.
 
 ## Approaches to approving
 
@@ -38,7 +38,7 @@ To test, the user edits a file in the copy through Docker Desktop, playing the C
 
 **Line endings.** Each copy's `.git/info/attributes` turns off all conversion, so files are copied byte for byte. File permission changes are ignored, because Windows folders report them wrongly inside Docker.
 
-**Making a copy.** Clone, then snapshot the real files as save point 0. The snapshot uses the copy's own git data, so nothing is written to the real project's `.git`. It skips what `.gitignore` and the project's `.git/info/exclude` ignore. The project name and save point 0 are kept in the copy's git data, so there is no database change yet. A copy that fails halfway is deleted.
+**Making a copy.** Clone, then snapshot the real files as save point 0. The snapshot uses the copy's own git data, so nothing is written to the real project's `.git`. It skips what `.gitignore` and the project's `.git/info/exclude` ignore. The project's folder path and save point 0 are kept in the copy's git data, so there is no database change yet. A copy that fails halfway is deleted.
 
 **Approving.**
 1. Commit everything changed in the copy.
@@ -47,17 +47,17 @@ To test, the user edits a file in the copy through Docker Desktop, playing the C
 4. Apply the difference to the real files. Git checks that every change fits before writing any.
 5. If writing fails partway, such as when Windows has a file locked, put the touched files back from the snapshot.
 
-Approvals run one at a time. An approved copy cannot be approved again.
+Approvals run one at a time. An approved copy cannot be approved again, and a copy can only be approved into the folder it came from, even if the app now points at another.
 
-**Refused with a clear message:** a name outside the projects folder, a folder without its own `.git` folder, a project with no commits, an unknown copy.
+**Refused with a clear message:** a folder without its own `.git` folder, a project with no commits, an unknown copy.
 
 **Other websites.** The app can now change real files, so it refuses requests sent by other websites, and requests that reach it under a name other than `localhost` or `127.0.0.1`.
 
-**Setup.** Add git to the image. Give only the `api` service the projects folder and the new `copies` storage. Compose stops with a clear message if `PROJECTS_DIR` is missing.
+**Setup.** Add git to the image. The folder is set in `.env` as `PROJECT_DIR`. Give only the `api` service that folder and the new `copies` storage. Compose stops with an error if the setting is missing or the folder does not exist.
 
 ## Not in this piece
 
-The Coder editing copies, save points after each step, sending clashes back to the Coder, discarding, deleting old copies, and projects that use submodules or Git LFS.
+Choosing the folder inside the app: Docker shares folders only when it starts, so switching means changing `.env` and restarting. Also the Coder editing copies, save points after each step, sending clashes back to the Coder, discarding, deleting old copies, and projects that use submodules or Git LFS.
 
 **Known limit:** files ignored only by the user's computer-wide git settings are copied, because Docker cannot see those settings.
 
