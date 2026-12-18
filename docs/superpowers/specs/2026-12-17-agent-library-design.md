@@ -46,6 +46,7 @@ Each later stage gets its own design. Planner and Reviewer agents come some time
 
 - Everything runs in Docker. The user chooses one parent folder, and the engine may access only that folder on their computer.
 - A small separate sandbox service is the only part holding the Docker socket. It sets the sandbox's limits and mounts itself and accepts only narrow requests such as "run this command for task 12", so a compromised worker cannot open other folders.
+- Only the API service can reach that folder. It makes the copies and applies approved changes; workers get only the copies. (Chosen by the user on 2026-12-18.)
 - The web page and database ports are published on `127.0.0.1` only.
 
 ### The copy
