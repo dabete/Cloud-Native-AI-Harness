@@ -83,9 +83,10 @@ def make_copy(project: Path, copies: Path, source: str) -> str:
         for key, value in [("core.autocrlf", "false"), ("core.fileMode", "false"), ("user.name", "harness"),
                            ("user.email", "harness@localhost"), ("harness.source", source)]:
             _git(copy, "config", key, value)
-        # These attributes override the project's own .gitattributes, so no file is ever converted.
+        # These attributes override the project's own .gitattributes, so no file is converted and
+        # the project cannot change what counts as a clash.
         (copy / ".git/info").mkdir(exist_ok=True)
-        (copy / ".git/info/attributes").write_text("* -text -ident -filter -working-tree-encoding\n")
+        (copy / ".git/info/attributes").write_text("* -text -ident -filter -working-tree-encoding !merge\n")
         exclude = project / ".git/info/exclude"
         if exclude.is_file():
             shutil.copyfile(exclude, copy / ".git/info/exclude")
@@ -169,7 +170,7 @@ def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]
         patch = _git(copy, "diff", "--binary", "--no-renames", user, tree)
         changed = _names(copy, "diff", "--name-only", "-z", "--no-renames", user, tree)
         if patch:
-            try:  # nothing is written yet, so there is nothing to undo; undoing could delete an ignored file
+            try:  # this check writes nothing, so undoing is not needed and could delete an ignored file
                 _git(copy, "apply", "--check", "--whitespace=nowarn", "-", worktree=project, stdin=patch)
             except CopyError as error:
                 raise CopyError(f"The changes do not fit your files, so nothing was applied. {error}") from None

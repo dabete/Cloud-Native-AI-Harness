@@ -36,7 +36,7 @@ To test, the user edits a file in the copy through Docker Desktop, playing the C
 
 ## How it works (builder's calls)
 
-**Line endings.** Each copy's `.git/info/attributes` turns off all conversion, so files are copied byte for byte. File permission changes are ignored, because Windows folders report them wrongly inside Docker.
+**Line endings.** Each copy's `.git/info/attributes` turns off all conversion, so files are copied byte for byte. It also ignores the project's own merge settings, which could switch off the clash check. File permission changes are ignored, because Windows folders report them wrongly inside Docker.
 
 **Making a copy.** Clone, then snapshot the real files as save point 0. The snapshot uses the copy's own git data, so nothing is written to the real project's `.git`. It skips what `.gitignore` and the project's `.git/info/exclude` ignore. The project's folder path and save point 0 are kept in the copy's git data, so there is no database change yet. A copy that fails halfway is deleted.
 
@@ -57,7 +57,7 @@ Approvals run one at a time. An approved copy cannot be approved again, and a co
 
 ## Not in this piece
 
-Choosing the folder inside the app: Docker shares folders only when it starts, so switching means changing `.env` and restarting. Also the Coder editing copies, save points after each step, sending clashes back to the Coder, discarding, deleting old copies, and projects that use submodules or Git LFS.
+Choosing the folder inside the app: Docker shares folders only when it starts, so switching means changing `.env` and restarting. Also the Coder editing copies, save points after each step, sending clashes back to the Coder, discarding, deleting old copies, and projects that use submodules or Git LFS. A git project nested inside the project shows up as an empty folder in the copy.
 
 **Known limit:** files ignored only by the user's computer-wide git settings are copied, because Docker cannot see those settings.
 
@@ -72,3 +72,4 @@ Choosing the folder inside the app: Docker shares folders only when it starts, s
 - With it off, a copy matched the original byte for byte, and approving kept Windows line endings.
 - Edits two lines apart merged. Edits on the same or the next line clashed and left the file alone.
 - **For piece 5:** `read_file` and `write_file` use Python's text mode, which would turn Windows line endings into Linux ones. The Coder's tools must keep the original endings.
+- **For piece 5:** before an AI writes in copies, refuse approved shortcuts (symlinks) that point outside the project, and remove the copy's `origin`, which names the real project's folder.

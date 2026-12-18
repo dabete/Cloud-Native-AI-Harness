@@ -119,6 +119,32 @@ def test_a_clash_names_the_file_and_changes_nothing(project, copies, user_line):
     assert files(project) == before
 
 
+@pytest.mark.parametrize("rule", [b"* merge=union", b"* -merge"])
+def test_project_settings_cannot_change_the_clash_rule(project, copies, rule):
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    (copy / ".gitattributes").write_bytes(rule)
+    (copy / "app.py").write_bytes(lines(l10="coder"))
+    (copy / "untouched.py").write_bytes(lines(l18="coder"))
+    (project / "app.py").write_bytes(lines(l10="user"))
+    (project / "untouched.py").write_bytes(lines(l2="user"))
+    before = files(project)
+    with pytest.raises(Clash) as clash:
+        approve(project, copies, copy_id, "here")
+    assert "app.py" in str(clash.value) and "untouched.py" not in str(clash.value)
+    assert files(project) == before
+
+
+def test_an_image_changed_on_both_sides_is_a_clash(project, copies):
+    (project / "image.png").write_bytes(b"\x89PNG\x00one")
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "image.png").write_bytes(b"\x89PNG\x00coder")
+    (project / "image.png").write_bytes(b"\x89PNG\x00user")
+    with pytest.raises(Clash, match="image.png"):
+        approve(project, copies, copy_id, "here")
+    assert (project / "image.png").read_bytes() == b"\x89PNG\x00user"
+
+
 def test_editing_a_file_the_user_deleted_is_a_clash(project, copies):
     copy_id = make_copy(project, copies, "here")
     (copies / copy_id / "untouched.py").write_bytes(lines(l3="coder"))
