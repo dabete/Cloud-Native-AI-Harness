@@ -159,6 +159,22 @@ def test_a_write_that_fails_partway_is_undone(project, copies, monkeypatch):
     assert approve(project, copies, copy_id, "here")  # it can be tried again
 
 
+def test_when_the_undo_cannot_be_checked_the_files_are_named(project, copies, monkeypatch):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(b"coder\r\n")
+
+    def fail(*args):
+        raise CopyError("file is locked")
+
+    def break_everything(*args):
+        monkeypatch.setattr(project_copy, "_snapshot", fail)
+        fail()
+
+    monkeypatch.setattr(project_copy, "_apply", break_everything)
+    with pytest.raises(CopyError, match="app.py.*before-approval"):
+        approve(project, copies, copy_id, "here")
+
+
 def test_approving_again_is_refused(project, copies):
     copy_id = make_copy(project, copies, "here")
     (copies / copy_id / "app.py").write_bytes(b"coder\r\n")

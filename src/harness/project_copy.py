@@ -136,8 +136,11 @@ def _undo(copy: Path, project: Path, before: str, names: list[str]) -> str:
                  stdin="\0".join(restore).encode() + b"\0")
         except CopyError:
             pass  # some files may not be restorable: the comparison below says which
-    now = _snapshot(copy, project, before)
-    return "\n".join(_names(copy, "diff", "--name-only", "-z", "--no-renames", before, now))
+    try:
+        now = _snapshot(copy, project, before)
+    except CopyError:
+        return ", ".join(names)  # cannot compare, so any of them may differ
+    return ", ".join(_names(copy, "diff", "--name-only", "-z", "--no-renames", before, now))
 
 
 def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]:
@@ -152,7 +155,8 @@ def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]
         if not _names(copy, "diff", "--name-only", "-z", base, coder):
             raise CopyError("No changes to approve.")
         user = _snapshot(copy, project, base)
-        _git(copy, "update-ref", "refs/harness/before-approval", user)
+        # The reflog keeps the first snapshot findable if a crash partway means approving twice.
+        _git(copy, "update-ref", "--create-reflog", "refs/harness/before-approval", user)
 
         merged = _git(copy, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
                       coder, user, ok=(0, 1)).split(b"\0")
@@ -176,7 +180,7 @@ def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]
                 if not left:
                     raise CopyError(f"Applying the changes failed ({error}). "
                                     "Your files were put back as they were.") from None
-                raise CopyError(f"Applying the changes failed ({error}) and these files could not be restored: "
+                raise CopyError(f"Applying the changes failed ({error}) and these files may not be restored: "
                                 f"{left}. Their originals are kept in the copy, in refs/harness/before-approval.") from None
         _git(copy, "config", "harness.approved", "true")
         return changed
