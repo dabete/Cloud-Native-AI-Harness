@@ -1,9 +1,57 @@
-from fastapi import FastAPI, HTTPException
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from .database import *
+from .project_copy import Clash, CopyError, UnknownCopy, approve, make_copy, show_changes
+
+PROJECT = Path("/project")
+COPIES = Path("/copies")
+SOURCE = os.environ.get("PROJECT_DIR", "")
 
 create_tables()
 
 app = FastAPI()
+
+
+@app.middleware("http")
+async def refuse_other_websites(request: Request, call_next):
+    # Browsers send Origin on requests from web pages; scripts do not.
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+        return JSONResponse({"detail": "Requests from other websites are refused."}, status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+@app.exception_handler(CopyError)
+def copy_error(request: Request, error: CopyError):
+    status = 404 if isinstance(error, UnknownCopy) else 409 if isinstance(error, Clash) else 400
+    return JSONResponse({"detail": str(error)}, status_code=status)
+
+
+@app.post("/copies")
+def start_copy():
+    """Copy the project so the Coder can work on the copy."""
+    return {"id": make_copy(PROJECT, COPIES, SOURCE)}
+
+
+@app.get("/copies/{copy_id}/changes", response_class=PlainTextResponse)
+def copy_changes(copy_id: str):
+    """Show what changed in the copy."""
+    return show_changes(COPIES, copy_id)
+
+
+@app.post("/copies/{copy_id}/approve")
+def approve_copy(copy_id: str):
+    """Bring the approved changes back to the real project."""
+    return {"changed": approve(PROJECT, COPIES, copy_id, SOURCE)}
 
 
 @app.post("/tasks")
