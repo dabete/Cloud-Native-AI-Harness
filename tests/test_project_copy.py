@@ -2,7 +2,8 @@ import subprocess
 
 import pytest
 
-from harness.project_copy import CopyError, UnknownCopy, make_copy, show_changes
+import harness.project_copy as project_copy
+from harness.project_copy import Clash, CopyError, UnknownCopy, approve, make_copy, show_changes
 
 
 def git(folder, *args):
@@ -77,3 +78,114 @@ def test_unusable_projects_are_refused(tmp_path, copies, setup, message):
 def test_unknown_copies_are_refused(project, copies, copy_id):
     with pytest.raises(UnknownCopy):
         show_changes(copies, copy_id)
+
+
+def test_approve_brings_back_edits_new_files_and_deletions(project, copies):
+    before, before_git = files(project), git_data(project)
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    (copy / "app.py").write_bytes(lines(l10="uncommitted", l18="coder"))
+    (copy / "new file é.py").write_bytes(b"changed\r\n")
+    (copy / "image.png").write_bytes(b"\x89PNG\r\n\x00\xff\n")
+    (copy / "untouched.py").unlink()
+    assert "+coder" in show_changes(copies, copy_id)
+
+    changed = approve(project, copies, copy_id, "here")
+
+    assert sorted(changed) == ["app.py", "image.png", "new file é.py", "untouched.py"]
+    assert files(project) == {**files(copy), "secret.txt": b"s", "private.txt": b"p"}
+    assert git_data(project) == before_git  # so the changes are uncommitted
+
+
+@pytest.mark.parametrize("user_line", [2, 16])
+def test_edits_to_different_parts_are_both_kept(project, copies, user_line):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(lines(l10="uncommitted", l18="coder"))
+    user = {f"l{user_line}": "user"}
+    (project / "app.py").write_bytes(lines(l10="uncommitted", **user))
+    approve(project, copies, copy_id, "here")
+    assert (project / "app.py").read_bytes() == lines(l10="uncommitted", l18="coder", **user)
+
+
+@pytest.mark.parametrize("user_line", [17, 18])
+def test_a_clash_names_the_file_and_changes_nothing(project, copies, user_line):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(lines(l10="uncommitted", l18="coder"))
+    (copies / copy_id / "untouched.py").write_bytes(b"would fit\r\n")
+    (project / "app.py").write_bytes(lines(l10="uncommitted", **{f"l{user_line}": "user"}))
+    before = files(project)
+    with pytest.raises(Clash, match="app.py"):
+        approve(project, copies, copy_id, "here")
+    assert files(project) == before
+
+
+def test_editing_a_file_the_user_deleted_is_a_clash(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "untouched.py").write_bytes(lines(l3="coder"))
+    (project / "untouched.py").unlink()
+    with pytest.raises(Clash, match="untouched.py"):
+        approve(project, copies, copy_id, "here")
+    assert not (project / "untouched.py").exists()
+
+
+def test_an_ignored_real_file_is_never_overwritten(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / ".gitignore").write_bytes(b"")
+    (copies / copy_id / "secret.txt").write_bytes(b"from the coder")
+    before = files(project)
+    with pytest.raises(CopyError):
+        approve(project, copies, copy_id, "here")
+    assert files(project) == before
+
+
+def test_a_write_that_fails_partway_is_undone(project, copies, monkeypatch):
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    (copy / "app.py").write_bytes(b"coder\r\n")
+    (copy / "added.py").write_bytes(b"added\r\n")
+    (copy / "untouched.py").unlink()
+    before = files(project)
+    real_apply = project_copy._apply
+
+    def apply_then_fail(*args):
+        real_apply(*args)
+        raise CopyError("file is locked")
+
+    monkeypatch.setattr(project_copy, "_apply", apply_then_fail)
+    with pytest.raises(CopyError, match="put back"):
+        approve(project, copies, copy_id, "here")
+    assert files(project) == before
+    monkeypatch.undo()
+    assert approve(project, copies, copy_id, "here")  # it can be tried again
+
+
+def test_approving_again_is_refused(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(b"coder\r\n")
+    approve(project, copies, copy_id, "here")
+    with pytest.raises(CopyError, match="already approved"):
+        approve(project, copies, copy_id, "here")
+
+
+def test_approving_again_after_a_crash_is_harmless(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(b"coder\r\n")
+    approve(project, copies, copy_id, "here")
+    after = files(project)
+    git(copies / copy_id, "config", "--unset", "harness.approved")  # crashed before this was saved
+    assert approve(project, copies, copy_id, "here") == []
+    assert files(project) == after
+
+
+def test_a_copy_only_goes_back_where_it_came_from(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(b"coder\r\n")
+    before = files(project)
+    with pytest.raises(CopyError, match="here"):
+        approve(project, copies, copy_id, "somewhere else")
+    assert files(project) == before
+
+
+def test_approving_without_changes_is_refused(project, copies):
+    with pytest.raises(CopyError, match="No changes"):
+        approve(project, copies, make_copy(project, copies, "here"), "here")

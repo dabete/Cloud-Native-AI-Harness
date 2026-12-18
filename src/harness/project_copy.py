@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -18,6 +19,13 @@ class CopyError(Exception):
 
 class UnknownCopy(CopyError):
     pass
+
+
+class Clash(CopyError):
+    """The message names the files."""
+
+
+_approving = threading.Lock()
 
 
 def _run(command, cwd, stdin=None, env=None, ok=(0,)) -> bytes:
@@ -96,3 +104,79 @@ def show_changes(copies: Path, copy_id: str) -> str:
     copy, base = _open(copies, copy_id)
     now = _snapshot(copy, copy, base)
     return _git(copy, "diff", "--no-color", base, now).decode("utf-8", errors="replace")
+
+
+def _setting(copy: Path, key: str) -> str:
+    return _git(copy, "config", "--get", key, ok=(0, 1)).decode().strip()
+
+
+def _names(copy: Path, *args) -> list[str]:
+    return [n.decode() for n in _git(copy, *args).split(b"\0") if n]
+
+
+def _apply(copy: Path, project: Path, patch: bytes) -> None:
+    _git(copy, "apply", "--whitespace=nowarn", "-", worktree=project, stdin=patch)
+
+
+def _undo(copy: Path, project: Path, before: str, names: list[str]) -> str:
+    """Put the patched files back as they were in the `before` snapshot; return what still differs."""
+    kept = set(_names(copy, "ls-tree", "-r", "-z", "--name-only", before))
+    for name in names:
+        if name not in kept:
+            try:
+                (project / name).unlink(missing_ok=True)
+            except OSError:
+                pass  # a locked file: the comparison below reports it
+    restore = [name for name in names if name in kept]
+    with tempfile.TemporaryDirectory() as temp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+        try:
+            _git(copy, "read-tree", before, worktree=project, env=env)
+            _git(copy, "checkout-index", "-f", "-z", "--stdin", worktree=project, env=env,
+                 stdin="\0".join(restore).encode() + b"\0")
+        except CopyError:
+            pass  # some files may not be restorable: the comparison below says which
+    now = _snapshot(copy, project, before)
+    return "\n".join(_names(copy, "diff", "--name-only", "-z", "--no-renames", before, now))
+
+
+def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]:
+    with _approving:
+        copy, base = _open(copies, copy_id)
+        origin = _setting(copy, "harness.source")
+        if origin != source:
+            raise CopyError(f"This copy was made from '{origin}', so it cannot be applied to '{source}'.")
+        if _setting(copy, "harness.approved"):
+            raise CopyError("These changes were already approved.")
+        coder = _snapshot(copy, copy, base)
+        if not _names(copy, "diff", "--name-only", "-z", base, coder):
+            raise CopyError("No changes to approve.")
+        user = _snapshot(copy, project, base)
+        _git(copy, "update-ref", "refs/harness/before-approval", user)
+
+        merged = _git(copy, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
+                      coder, user, ok=(0, 1)).split(b"\0")
+        clashes = [name.decode() for name in merged[1:] if name]
+        if clashes:
+            raise Clash("You and the Coder changed the same part of these files, so nothing was applied: "
+                        + ", ".join(clashes))
+        tree = merged[0].decode()
+
+        patch = _git(copy, "diff", "--binary", "--no-renames", user, tree)
+        changed = _names(copy, "diff", "--name-only", "-z", "--no-renames", user, tree)
+        if patch:
+            try:  # nothing is written yet, so there is nothing to undo; undoing could delete an ignored file
+                _git(copy, "apply", "--check", "--whitespace=nowarn", "-", worktree=project, stdin=patch)
+            except CopyError as error:
+                raise CopyError(f"The changes do not fit your files, so nothing was applied. {error}") from None
+            try:
+                _apply(copy, project, patch)
+            except Exception as error:
+                left = _undo(copy, project, user, changed)
+                if not left:
+                    raise CopyError(f"Applying the changes failed ({error}). "
+                                    "Your files were put back as they were.") from None
+                raise CopyError(f"Applying the changes failed ({error}) and these files could not be restored: "
+                                f"{left}. Their originals are kept in the copy, in refs/harness/before-approval.") from None
+        _git(copy, "config", "harness.approved", "true")
+        return changed
