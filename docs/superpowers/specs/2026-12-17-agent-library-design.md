@@ -56,6 +56,8 @@ Each later stage gets its own design. Planner and Reviewer agents come some time
 
 Edits the user makes after the task starts are not seen by the Coder.
 
+Copies live in Docker's own storage, not in a folder on the user's computer. (Chosen by the user on 2026-12-18.)
+
 Starting a task makes the copy automatically; the user never does it by hand. Until the Coder can edit copies, making a copy, showing changes and approving are actions on the existing `/docs` page. (Chosen by the user on 2026-12-18.)
 
 ### Save points and crashes
