@@ -19,6 +19,14 @@ services:
         - "127.0.0.1:8000:8000"
       environment:
         DATABASE_URL: "dbname=harness user=postgres password=postgres host=db port=5432"
+        PROJECT_DIR: ${PROJECT_DIR:?Add PROJECT_DIR=C:/path/to/your/project to the .env file}
+      volumes:  # only this service can reach the real project
+        - type: bind
+          source: ${PROJECT_DIR:?Add PROJECT_DIR=C:/path/to/your/project to the .env file}
+          target: /project
+          bind:
+            create_host_path: false  # a typing mistake is an error, except on Docker Desktop for Windows, which creates the folder
+        - copies:/copies
       depends_on:
         db:
           condition: service_healthy
@@ -44,3 +52,4 @@ services:
 volumes:
   pgdata:
   workspace:
+  copies:

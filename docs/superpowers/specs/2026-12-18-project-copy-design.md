@@ -53,7 +53,7 @@ Approvals run one at a time. An approved copy cannot be approved again, and a co
 
 **Other websites.** The app can now change real files, so it refuses requests sent by other websites, and requests that reach it under a name other than `localhost` or `127.0.0.1`.
 
-**Setup.** Add git to the image. The folder is set in `.env` as `PROJECT_DIR`. Give only the `api` service that folder and the new `copies` storage. Compose stops with an error if the setting is missing or the folder does not exist.
+**Setup.** Add git to the image. The folder is set in `.env` as `PROJECT_DIR`. Give only the `api` service that folder and the new `copies` storage. Compose stops with an error if the setting is missing. If the folder does not exist, Docker Desktop on Windows creates an empty one, and making a copy then refuses it because it does not use git.
 
 ## Not in this piece
 

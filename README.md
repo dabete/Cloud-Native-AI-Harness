@@ -45,11 +45,17 @@ flowchart LR
 docker compose up --build
 ```
 
-Before the first run, create a `.env` file in this folder with your Groq API key:
+Before the first run, create a `.env` file in this folder with your Groq API key and
+the project the app may work on:
 
 ```
 GROQ_API_KEY=your-key-here
+PROJECT_DIR=C:/path/to/your/project
 ```
+
+The project must use git and have at least one commit. It is the only folder of yours the app can
+open. Check the spelling: Docker Desktop on Windows creates a missing folder instead of complaining.
+To switch projects, change the line and run `docker compose up` again.
 
 To use another AI instead, put these in `.env`. This example is for Ollama running on your own
 computer: with Docker Desktop, `host.docker.internal` is how a container reaches your own computer, and the model
@@ -62,6 +68,10 @@ AI_MODEL=the-model-name
 ```
 
 Then open http://localhost:8000/docs to submit a task and check its status.
+
+The same page can copy your project (`POST /copies`), show what changed in the copy, and approve the
+changes, which puts them in your real project uncommitted. If you and the copy changed the same lines,
+nothing is applied. The agent does not edit copies yet.
 
 ## Results
 
