@@ -118,3 +118,20 @@ def test_unusual_python_version_is_refused(tmp_path):
     (tmp_path / ".python-version").write_text("/project/evil")
     with pytest.raises(SandboxError, match="/project/evil"):
         clean_package_list(tmp_path)
+
+
+def test_each_group_is_included_once(tmp_path):
+    """Groups that each include the one before twice would otherwise double the list every time."""
+    groups = ['g0 = ["ruff"]'] + [f'g{n} = [{{include-group = "g{n - 1}"}}, {{include-group = "g{n - 1}"}}]'
+                                  for n in range(1, 11)]
+    write(tmp_path, pyproject__toml='[project]\nname = "a"\n[dependency-groups]\n' + "\n".join(groups)
+          + '\ndev = [{include-group = "g10"}]\n')
+    files, _ = clean_package_list(tmp_path)
+    assert tomllib.loads(files["pyproject.toml"])["dependency-groups"] == {"dev": ["ruff"]}
+
+
+def test_group_that_includes_itself_is_refused(tmp_path):
+    write(tmp_path, pyproject__toml='[project]\nname = "a"\n[dependency-groups]\n'
+                                    'dev = [{include-group = "b"}]\nb = [{include-group = "dev"}]\n')
+    with pytest.raises(SandboxError, match="includes itself"):
+        clean_package_list(tmp_path)

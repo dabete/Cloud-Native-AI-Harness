@@ -67,14 +67,17 @@ def _table(value, where: str) -> dict:
     return value
 
 
-def _group(groups: dict, name: str, inside: tuple = ()) -> list[str]:
+def _group(groups: dict, name: str, seen: set, inside: tuple = ()) -> list[str]:
     if name in inside or not isinstance(groups.get(name), list):
         raise SandboxError(f"pyproject.toml could not be read: the dependency group '{name}' is missing "
                            "or includes itself.")
+    if name in seen:  # or groups that include each other twice would double the list every time
+        return []
+    seen.add(name)
     found = []
     for item in groups[name]:
         if isinstance(item, dict) and isinstance(item.get("include-group"), str):
-            found += _group(groups, item["include-group"], (*inside, name))
+            found += _group(groups, item["include-group"], seen, (*inside, name))
         else:
             found += _names([item], f"the dependency group '{name}'")
     return found
@@ -100,7 +103,7 @@ def _from_pyproject(pyproject: dict, lock: bytes | None, python: str) -> tuple[d
         lines.append("[project.optional-dependencies]")
         lines += [f"{json.dumps(name)} = {json.dumps(_names(value, name))}" for name, value in extras.items()]
     groups = _table(pyproject.get("dependency-groups", {}), "[dependency-groups]")
-    dev = _group(groups, "dev") if "dev" in groups else []
+    dev = _group(groups, "dev", set()) if "dev" in groups else []
     dev += _names(uv.get("dev-dependencies", []), "dev-dependencies")  # the older way to write the dev group
     if dev:
         lines += ["[dependency-groups]", f"dev = {json.dumps(dev)}"]
