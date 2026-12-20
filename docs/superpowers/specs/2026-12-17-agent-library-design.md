@@ -87,6 +87,8 @@ It asks the user only when the answer would change the result.
 
 On only during setup, which downloads the packages the project lists before the Coder starts. Off while the Coder works. If it needs a new package it asks the user, then setup runs again.
 
+Every command gets a new sandbox, deleted afterwards. The internet stays off for all commands until piece 6, which lets the user allow it for one command. (Chosen by the user on 2026-12-20.)
+
 ### Waiting, budgets and endings
 
 - **Question:** the worker saves it, marks the task as waiting and takes other work. The answer is saved as the next step, the task goes back in the queue, and any free worker resumes it. Waiting uses no tokens.
