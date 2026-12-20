@@ -35,6 +35,15 @@ When you are done, answer without calling a tool: say in plain English what you 
 that does not work. Never claim something you did not check."""
 
 
+def _instructions(before: TestRun) -> str:
+    failing = before["failing"]
+    if not failing:
+        return INSTRUCTIONS
+    names = ", ".join(failing[:20]) + (f" and {len(failing) - 20} more" if len(failing) > 20 else "")
+    return (f"{INSTRUCTIONS}\n\nThese tests already failed before you started: {names}. "
+            "Leave them alone unless the task is about them.")
+
+
 def _schema(name: str, description: str, /, optional: tuple = (), **parameters: str) -> dict:
     return {"type": "function", "function": {"name": name, "description": description, "parameters": {
         "type": "object",
@@ -165,7 +174,7 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
     outcome = "out of budget"
     try:
         run_task(
-            [{"role": "system", "content": INSTRUCTIONS}, {"role": "user", "content": prompt}, *saved],
+            [{"role": "system", "content": _instructions(before)}, {"role": "user", "content": prompt}, *saved],
             client,
             Budget(LIMITS),
             logger,

@@ -380,3 +380,17 @@ def test_put_back_leaves_a_newer_workers_files_alone(world, monkeypatch):
     with pytest.raises(LostTask):
         coder.put_back(1, 1)
     assert w.calls == []
+
+
+@pytest.mark.parametrize("already, told", [
+    ([], None),
+    (["a", "b"], "These tests already failed before you started: a, b. Leave them alone"),
+    ([f"t{n:02}" for n in range(25)], "t19 and 5 more. Leave them alone"),  # a long list would fill the message
+])
+def test_coder_is_told_what_already_failed(world, monkeypatch, already, told):
+    w = world([answers("Done")])
+    monkeypatch.setattr(w, "tests", lambda: failed(*already) if already else PASSED)
+    w.finish()
+    instructions = w.requests[0][0]["content"]
+    assert instructions.startswith(coder.INSTRUCTIONS)
+    assert (told in instructions) if told else (instructions == coder.INSTRUCTIONS)
