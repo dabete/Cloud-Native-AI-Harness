@@ -307,7 +307,7 @@ def test_lost_task_is_not_marked_failed(statuses, monkeypatch):
 
 def test_coder_tasks_go_to_the_coder(statuses, monkeypatch):
     ran = []
-    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34"})
+    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "crashes_from": 0})
     monkeypatch.setattr(worker, "run_coder_task", lambda *args: ran.append(args))
     run_claimed(pickup=1)
     assert ran == [(1, "x", 1, None, None)] and statuses == []
@@ -345,7 +345,7 @@ def test_failed_coder_task_is_put_back_first(statuses, monkeypatch):
     def broken(*args):
         raise RuntimeError("broken")
 
-    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34"})
+    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "crashes_from": 0})
     monkeypatch.setattr(worker, "run_coder_task", broken)
     monkeypatch.setattr(worker, "put_back", lambda task_id, pickup: statuses.append(("put back", pickup)))
     run_claimed(pickup=2)

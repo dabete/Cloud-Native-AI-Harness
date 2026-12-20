@@ -29,8 +29,11 @@ def run_claimed(task, client, budget, logger, durable):
 
     is_coder = False
     try:
-        is_coder = get_coder_task(task_id) is not None
-        if pickup > MAX_PICKUPS:
+        coder_task = get_coder_task(task_id)
+        is_coder = coder_task is not None
+        # every user action starts the count again, so only crashes in a row count
+        if pickup - (coder_task["crashes_from"] if is_coder else 0) > MAX_PICKUPS:
+
             raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
         if is_coder:
             run_coder_task(task_id, prompt, pickup, client, logger)

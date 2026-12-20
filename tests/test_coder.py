@@ -1,6 +1,7 @@
 """The Coder with a fake AI, database and sandbox. A crash is simulated at every point where one could hurt."""
 import json
 import subprocess
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -54,7 +55,9 @@ class World:
         (self.copy / "app.py").write_bytes(b"return a - b\r\n")
         self.script, self.requests = script, []
         self.steps, self.status, self.calls = [], "running", []
-        self.task = {"copy_id": ID, "before": None, "after": None, "outcome": None}
+        self.task = {"copy_id": ID, "before": None, "after": None, "outcome": None, "ask": None, "stop": False,
+                     "base": None, "packages": None, "since_step": 0, "crashes_from": 0}
+        self.relocks, self.stop_after = [], None
         self.pickup, self.points, self.crash_at = 0, 0, None
         self.saved_files = {"start": self.files()}
         self.logger = Logger(tmp_path / "run.jsonl")
@@ -63,9 +66,12 @@ class World:
         monkeypatch.setattr(coder_files, "project_files", lambda copies, copy_id: sorted(self.files()))
         fakes = {
             coder.project_copy: {"base": lambda copies, copy_id: "start",
-                                 "save_point": self.point(self.save_point), "restore": self.point(self.restore)},
+                                 "save_point": self.point(self.save_point), "restore": self.point(self.restore),
+                                 "is_ignored": lambda copies, copy_id, name: name.endswith(".log")},
+            coder: {"package_list": lambda copy: self.package_list()},
             coder.sandbox_client: {"stop": self.point(lambda copy_id: self.calls.append("stop")),
-                                   "set_up": self.point(lambda copy_id: self.set_up()),
+                                   "set_up": self.point(lambda copy_id, relock=False: (
+                                       self.relocks.append(relock), self.set_up())[1]),
                                    "run_command": self.point(self.run_command)},
             test_runs: {"run_command": self.point(self.run_command)},
             coder.db: {"get_coder_task": lambda task_id: dict(self.task),
@@ -74,8 +80,13 @@ class World:
                        "last_save_point": lambda task_id: next(
                            (s["save_point"] for s in reversed(self.steps) if s["save_point"]), None),
                        "spent": lambda task_id: (
-                           sum(s["kind"] == "model_reply" for s in self.steps),
-                           sum(s["tokens"] or 0 for s in self.steps), 0.0)},
+                           sum(s["kind"] == "model_reply" for s in self.steps[self.task["since_step"]:]),
+                           sum(s["tokens"] or 0 for s in self.steps[self.task["since_step"]:]), 0.0),
+                       "stop_requested": lambda task_id: self.task["stop"],
+                       "step_kinds": lambda task_id: [s["kind"] for s in self.steps],
+                       "last_finish_reason": lambda task_id: next(
+                           (s["finish_reason"] for s in reversed(self.steps) if s["kind"] == "model_reply"), None),
+                       "locked_task": self.locked},
             conversation: {"add_step": self.point(self.add_step),
                            "build_steps_from_task": lambda task_id: self.messages(),
                            "fetch_saved_result": lambda task_id, call_id: next(
@@ -125,10 +136,16 @@ class World:
     def tests(self):
         return failed("tests/test_app.py::test_add") if b"a * b" in self.files()["app.py"] else PASSED
 
+    def package_list(self):
+        listed = self.copy / "packages.txt"
+        entries = sorted(listed.read_text().split()) if listed.exists() else ["pytest"]
+        return {"entries": entries, "digest": " ".join(entries)}
+
     def run_command(self, copy_id, command):
         if command.startswith("pytest"):
             (self.copy / "leftover.txt").write_text("x")
             return self.tests()
+
         with open(self.copy / "made.txt", "ab") as made:
             made.write(b"made\r\n")
         return {"passed": True, "exit_code": 0, "output": "made it"}
@@ -138,14 +155,45 @@ class World:
         return [step["content"] for step in self.steps]
 
     def add_step(self, task_id, step_number, kind, content, tokens, pickup, save_point, seconds, finish_reason=None):
-
         assert step_number == len(self.steps) + 1 and pickup == self.pickup
-        self.steps.append(json.loads(json.dumps(
-            {"kind": kind, "content": content, "tokens": tokens, "save_point": save_point})))
+        self.steps.append(json.loads(json.dumps({"kind": kind, "content": content, "tokens": tokens,
+                                                 "save_point": save_point, "finish_reason": finish_reason})))
+        if self.stop_after is not None and content.get("tool_call_id") == self.stop_after:
+
+            self.task["stop"] = True  # the user presses Stop just after this tool
 
     def save_coder_task(self, task_id, pickup, **values):
-        assert pickup == self.pickup and set(values) <= {"before", "after", "outcome"}
-        self.task.update(values)
+        assert pickup == self.pickup and set(values) <= {"before", "after", "outcome", "packages"}
+        self.task.update({name: value for name, value in values.items() if value is not None})
+
+    @contextmanager
+    def locked(self, task_id, pickup=None):
+        """Like the database: changes are saved together at the end, or not at all."""
+        assert pickup in (None, self.pickup)
+        state = {**json.loads(json.dumps(self.task)), "status": self.status}
+        steps = []
+        locked = SimpleNamespace(**state, pickups=self.pickup, kinds=[s["kind"] for s in self.steps],
+                                 messages=self.messages(),
+                                 save_point=next((s["save_point"] for s in reversed(self.steps) if s["save_point"]), None))
+
+        def add_step(kind, content, save_point=None):
+            steps.append(json.loads(json.dumps({"kind": kind, "content": content, "tokens": None,
+                                                "save_point": save_point, "finish_reason": None})))
+            locked.kinds.append(kind)
+
+        def change(**columns):
+            state.update(columns)
+            for name, value in columns.items():
+                setattr(locked, name, value)
+
+        locked.add_step, locked.change = add_step, change
+        self.maybe_crash()
+        yield locked
+        self.maybe_crash()
+        self.steps += steps
+        self.status = state.pop("status")
+        self.task.update({name: state[name] for name in self.task})
+        self.maybe_crash()
 
     def update_status(self, task_id, status, pickup=None, reason=None):
         self.status = status
@@ -156,20 +204,34 @@ class World:
         reply = self.script[sum(m["role"] == "assistant" for m in messages)]
         if isinstance(reply, Exception):
             raise reply
-        return Reply(reply, tokens=10, finish_reason="stop")
+        return reply if isinstance(reply, Reply) else Reply(reply, tokens=10, finish_reason="stop")
 
     def work(self):
         self.pickup += 1
         coder.run_coder_task(1, "Make it add.", self.pickup, self, self.logger)
 
-    def finish(self, crash_at=None):
-        self.crash_at = crash_at
-        try:
-            self.work()
-        except Crash:
-            self.work()
-        assert self.status == "done"
-        return SimpleNamespace(files=self.files(), messages=self.messages(), **self.task)
+    def finish(self, crash_at=None, actions=(), until="done"):
+        """Run the worker, and play the user whenever it waits, until the task is `until`."""
+        self.crash_at, actions = crash_at, list(actions)
+        while True:
+            if self.status != "waiting":  # no worker picks up a waiting task
+                try:
+                    self.work()
+                except Crash:
+                    if self.status != "waiting":  # it may have died just after saving that it waits
+                        self.work()
+
+            if self.status != "waiting" or not actions:
+
+                break
+            action = actions.pop(0)
+            try:
+                action(self)
+            except Crash:
+                action(self)  # the user clicks again
+        assert self.status == until, self.status
+        task = {name: value for name, value in self.task.items() if name != "crashes_from"}
+        return SimpleNamespace(files=self.files(), messages=self.messages(), **task)
 
 
 SCRIPT = [
@@ -259,13 +321,14 @@ def test_sandbox_down_fails_the_task(world, monkeypatch):
     (AILimitReached("wait"), "AI limit reached"),
     (None, "out of budget"),
 ])
-def test_unfinished_endings_keep_the_work(world, monkeypatch, last, outcome):
+def test_out_of_budget_and_ai_limit_pause(world, monkeypatch, last, outcome):
     if last is None:
         monkeypatch.setattr(coder.LIMITS, "max_llm_calls", 1)
-    result = world([asks_for_tools(edit("1", "a - b", "a * b")), last]).finish()
-    assert result.outcome == outcome
-    if last is not None:
+    result = world([asks_for_tools(edit("1", "a - b", "a * b")), last]).finish(until="waiting")
+    assert result.outcome == outcome and result.ask == {"kind": "paused", "reason": outcome}
+    if last is not None:  # with one request allowed, the edit is never run
         assert result.files["app.py"] == b"return a * b\r\n" and result.after["status"] == "failed"
+
 
 
 @pytest.mark.parametrize("call", [
@@ -395,3 +458,222 @@ def test_coder_is_told_what_already_failed(world, monkeypatch, already, told):
     instructions = w.requests[0][0]["content"]
     assert instructions.startswith(coder.INSTRUCTIONS)
     assert (told in instructions) if told else (instructions == coder.INSTRUCTIONS)
+
+
+# ---------- the user, as coder_actions will do it ----------
+
+
+def answer(text):
+    def act(w):
+        with w.locked(1) as task:
+            if task.status != "waiting":
+                return  # a second click: the first one was saved
+            task.add_step("user_answer", {"role": "tool", "tool_call_id": task.ask["call_id"],
+                                          "name": "ask_user", "content": text})
+            task.change(status="pending", ask=None, crashes_from=task.pickups)
+    return act
+
+
+def write(text):
+    def act(w):
+        with w.locked(1) as task:
+            if task.status not in ("waiting", "done"):
+                return
+            task.add_step("user_message", {"role": "user", "content": text})
+            task.change(status="pending", ask=None, after=None, outcome=None, since_step=len(task.kinds),
+                        crashes_from=task.pickups)
+    return act
+
+
+def carry_on(w):
+    with w.locked(1) as task:
+        if task.status != "waiting":
+            return
+        task.change(status="pending", ask=None, since_step=len(task.kinds), crashes_from=task.pickups)
+
+
+def allow(w):
+    with w.locked(1) as task:
+        if task.status != "waiting":
+            return
+        task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
+
+
+def ask(call_id, question="Percent or amount?"):
+    return tool_call(call_id, "ask_user", {"question": question})
+
+
+def packages(call_id, reason="It needs six"):
+    return tool_call(call_id, "ask_for_packages", {"reason": reason})
+
+
+def add_six(call_id, extra=""):
+    return tool_call(call_id, "write_file", {"name": "packages.txt", "content": f"pytest\nsix{extra}\n"})
+
+
+def test_question_waits_and_the_answer_continues(world):
+    w = world([asks_for_tools(ask("2"), edit("1", "a - b", "a * b")), asks_for_tools(edit("3", "a * b", "a + b")),
+               answers("Done")])
+    w.finish(until="waiting")
+    assert w.task["ask"] == {"kind": "question", "call_id": "2", "question": "Percent or amount?"}
+    assert w.files()["app.py"] == b"return a * b\r\n" and len(w.requests) == 1
+    result = w.finish(actions=[answer("Percentage")])
+    assert result.messages[2] == {"role": "tool", "tool_call_id": "2", "name": "ask_user", "content": "Percentage"}
+    assert [m["tool_call_id"] for m in result.messages if m["role"] == "tool"] == ["1", "2", "3"]
+    assert result.ask is None and result.outcome == "finished"
+
+
+def test_second_question_in_one_reply_is_refused(world):
+    w = world([asks_for_tools(ask("1", "First?"), ask("2", "Second?")), answers("Done")])
+    w.finish(until="waiting")
+    assert w.task["ask"]["call_id"] == "1"
+    assert w.messages()[1]["tool_call_id"] == "2" and w.messages()[1]["content"].startswith(
+        "Error: Ask one question at a time")
+
+
+@pytest.mark.parametrize("question", ["", "x" * 1001])
+def test_empty_or_long_question_is_an_error(world, question):
+    result = world([asks_for_tools(ask("1", question)), answers("Done")]).finish()
+    assert result.messages[1]["content"].startswith("Error:")
+
+
+def test_stop_pauses_with_the_work_so_far(world):
+    w = world([asks_for_tools(edit("1", "a - b", "a * b"), tool_call("2", "run_command", {"command": "x"}),
+                              tool_call("3", "write_file", {"name": "n.py", "content": "n"})), answers("Done")])
+    w.stop_after = "2"
+    result = w.finish(until="waiting")
+    assert result.ask == {"kind": "paused", "reason": "You stopped it"} and result.stop is False
+    assert result.messages[3]["content"] == conversation.STOPPED and result.after["status"] == "failed"
+    assert "n.py" not in result.files and len(w.requests) == 1
+
+
+def test_cut_off_answer_goes_back_once(world):
+    cut = Reply(answers("Half"), tokens=10, finish_reason="length")
+    result = world([cut, cut, answers("Whole")]).finish()
+    users = [m["content"] for m in result.messages if m["role"] == "user"]
+    assert len(users) == 1 and "cut off" in users[0] and result.messages[-1]["content"] == "Half"
+
+
+
+def test_feedback_counts_again_after_the_user_writes(world):
+    broken = asks_for_tools(edit("1", "a - b", "a * b"))
+    w = world([broken, answers("Done"), answers("Done"), answers("Done"), answers("Done"), answers("Done"),
+               answers("Done")])
+    w.finish()
+    assert [s["kind"] for s in w.steps].count("test_feedback") == 2
+    write("Again please")(w)
+    w.finish()
+    kinds = [s["kind"] for s in w.steps]
+    assert kinds.count("test_feedback") == 4 and kinds.count("user_message") == 1
+
+
+def test_six_answers_do_not_fail_the_task(world, monkeypatch):
+    import harness.worker as worker
+    script = [asks_for_tools(ask(str(n))) for n in range(7)] + [answers("Done")]
+    w = world(script)
+    result = w.finish(actions=[answer(f"a{n}") for n in range(7)])
+    assert result.outcome == "finished" and w.pickup == 8
+    assert w.pickup - w.task["crashes_from"] <= worker.MAX_PICKUPS
+
+
+def test_writing_an_ignored_file_says_so(world):
+    result = world([asks_for_tools(tool_call("1", "write_file", {"name": "x.log", "content": "x"})),
+                    answers("Done")]).finish()
+    assert result.messages[1]["content"] == (
+        "Wrote x.log. Git ignores this file, so it will not reach the user when they approve.")
+
+
+def test_packages_are_asked_for_and_installed(world):
+    w = world([asks_for_tools(add_six("1"), packages("2")), answers("Done")])
+    w.finish(until="waiting")
+    asked = w.task["ask"]
+    assert (asked["kind"], asked["added"], asked["removed"], asked["reason"]) == ("packages", ["six"], [], "It needs six")
+    result = w.finish(actions=[allow])
+    assert w.relocks == [False, True] and result.packages["entries"] == ["pytest", "six"]
+    assert result.messages[2]["tool_call_id"] == "2" and "installed" in result.messages[2]["content"]
+    assert result.ask is None
+
+
+def test_asking_without_a_change_is_an_error(world):
+    result = world([asks_for_tools(packages("1")), answers("Done")]).finish()
+    assert result.messages[1]["content"].startswith("Error: The package list has not changed")
+
+
+def test_list_changed_after_allowing_is_refused(world):
+    w = world([asks_for_tools(add_six("1"), packages("2")), answers("Done")])
+    w.finish(until="waiting")
+    w.task["ask"]["digest"] = "pytest six evil"  # as if the list was different when the user allowed it
+    result = w.finish(actions=[allow])
+    assert "changed after the user allowed it" in result.messages[2]["content"] and w.relocks == [False]
+
+
+def test_failed_install_can_be_undone_without_asking(world, monkeypatch):
+    w = world([asks_for_tools(add_six("1"), packages("2")),
+               asks_for_tools(tool_call("3", "delete_file", {"name": "packages.txt"}), packages("4")),
+               answers("Done")])
+    w.finish(until="waiting")
+    monkeypatch.setattr(w, "set_up", lambda: PASSED if w.relocks[-1] is False else {
+        "passed": False, "exit_code": 1, "output": "no wheel for six"})
+    w.finish(actions=[allow])  # the install fails; the Coder puts the list back and asks again
+    assert w.relocks == [False, True, False] and w.task["packages"]["ready"]
+    assert "installing failed" in w.messages()[2]["content"] and w.messages()[5]["content"] == (
+        "The packages are installed.")
+
+
+
+def test_after_a_clash_the_first_test_run_is_redone_on_the_users_files(world, monkeypatch):
+    w = world([answers("Done"), asks_for_tools(edit("1", "user", "both")), answers("Fixed")])
+    w.finish()
+    w.saved_files["user"] = {"app.py": b"user\r\n"}
+    w.saved_files["merged"] = {"app.py": b"user\r\n"}
+    tested = []
+    monkeypatch.setattr(w, "tests", lambda: tested.append(w.files()["app.py"]) or PASSED)
+    with w.locked(1) as task:
+        task.add_step("clash", {"role": "user", "content": "A clash: app.py"}, save_point="merged")
+        task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
+    result = w.finish()
+    assert tested[0] == b"user\r\n" and result.files["app.py"] == b"both\r\n"
+
+
+def test_after_a_clash_users_own_packages_install_without_asking(world):
+    w = world([answers("Done"), answers("Fixed")])
+    w.finish()
+    w.saved_files["user"] = {"app.py": b"return a - b\r\n", "packages.txt": b"pytest\nrequests\n"}
+    w.saved_files["merged"] = dict(w.saved_files["user"])
+    with w.locked(1) as task:
+        task.add_step("clash", {"role": "user", "content": "A clash"}, save_point="merged")
+        task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
+    result = w.finish()
+    assert result.packages["entries"] == ["pytest", "requests"] and w.relocks == [False, False]
+
+
+PAUSING = [
+    asks_for_tools(ask("1")),
+    asks_for_tools(edit("2", "a - b", "a * b"), tool_call("3", "run_command", {"command": "x"}),
+                   tool_call("4", "write_file", {"name": "n.py", "content": "n"})),
+    asks_for_tools(add_six("5"), packages("6")),
+    answers("Done"),
+    asks_for_tools(edit("7", "a * b", "a + b")),
+    answers("Fixed"),
+]
+
+
+def stop_during_next_command(w):
+    answer("Percentage")(w)
+    w.stop_after = "3"
+
+
+def stop_no_more(w):
+    w.stop_after = None
+    carry_on(w)
+
+
+
+def test_a_crash_anywhere_in_a_conversation_gives_the_same_result(world):
+    actions = [stop_during_next_command, stop_no_more, allow]
+    first = world(PAUSING, name="no-crash")
+    expected = first.finish(actions=actions)
+    assert expected.outcome == "finished" and expected.packages["entries"] == ["pytest", "six"]
+    assert expected.files["app.py"] == b"return a + b\r\n" and "n.py" not in expected.files
+    for point in range(1, first.points + 1):
+        assert world(PAUSING, name=f"crash{point}").finish(crash_at=point, actions=actions) == expected, point

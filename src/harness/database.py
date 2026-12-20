@@ -245,7 +245,7 @@ def copy_is_busy(copy_id):
         ).fetchone()[0]
 
 
-def save_coder_task(task_id, pickup, before=None, after=None, outcome=None):
+def save_coder_task(task_id, pickup, before=None, after=None, outcome=None, packages=None):
     """Save the values given and leave the others as they are."""
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
@@ -253,10 +253,12 @@ def save_coder_task(task_id, pickup, before=None, after=None, outcome=None):
             cur.execute(
                 """
                 UPDATE coder_tasks SET before = coalesce(%s, before), after = coalesce(%s, after),
-                                       outcome = coalesce(%s, outcome)
+                                       outcome = coalesce(%s, outcome), packages = coalesce(%s, packages)
                 WHERE task_id = %s
             """,
-                (before and Jsonb(storable(before)), after and Jsonb(storable(after)), outcome, task_id),
+                (before and Jsonb(storable(before)), after and Jsonb(storable(after)), outcome,
+                 packages and Jsonb(packages), task_id),
+
             )
 
 

@@ -9,9 +9,9 @@ from . import project_copy, sandbox_client
 from .budget_enforcement import Budget
 from .coder_files import CoderFiles
 from .config import Config
-from .conversation import BasicTools, resume, run_task
+from .conversation import BasicTools, NeedsUser, resume, run_task
 from .model_client import AILimitReached
-from .python_project import SandboxError, SandboxUnavailable
+from .python_project import Packages, SandboxError, SandboxUnavailable, package_list
 from .short_messages import fit, tokens
 from .test_runs import TestRun, broke_something, not_tested, run_tests
 
@@ -20,6 +20,11 @@ LIMITS = Config(max_llm_calls=25, max_tool_calls=100, max_seconds=1800.0, max_to
 MESSAGE_TOKENS = int(os.environ.get("AI_MESSAGE_TOKENS") or 6000)  # Groq's free tier refuses more than 8000
 MAX_FEEDBACK = 2
 KEEP_START, KEEP_END = 1_500, 4_500  # characters of a command's output
+ASKS = ("ask_user", "ask_for_packages")
+LONGEST_ASK = 1_000  # characters
+KEPT = ("user_message", "user_answer", "clash")  # steps that are always sent word for word
+USERS = ("user_message", "user_answer")  # after one of these, feedback is counted again
+NOTHING_INSTALLED = {"entries": [], "digest": None, "original": None, "ready": False}
 
 INSTRUCTIONS = """\
 You are the Coder. You work in a copy of the user's Python project and change it to do what they ask.
@@ -67,29 +72,83 @@ class CoderTools(BasicTools):
         _schema("delete_file", "Delete a file", name="The file's path"),
         _schema("run_command", "Run a shell command in the project folder: no internet, at most 5 minutes",
                 command="The command, e.g. pytest -q"),
+        _schema("ask_user", "Ask the user one question and wait for the answer",
+                question="The question, with the choices and the one you would pick. At most 1,000 characters"),
+        _schema("ask_for_packages", "Ask the user to allow the packages you added to the project's package list",
+                reason="Why they are needed, at most 1,000 characters"),
     ]
-    CHANGE_NOTHING = ("list_files", "search", "read_file")
+    CHANGE_NOTHING = ("list_files", "search", "read_file", *ASKS)
+    OWN = ("run_command", "write_file", *ASKS)
 
-    def __init__(self, task_id: int, pickup: int, copy_id: str, before: TestRun, latest: str):
+    def __init__(self, task_id: int, pickup: int, copy_id: str, before: TestRun, latest: str,
+                 packages: dict, kept: frozenset[int] = frozenset()):
         self._task_id, self._pickup, self._copy_id = task_id, pickup, copy_id
-        self._before, self._latest = before, latest
+        self._before, self._latest, self._packages, self._kept = before, latest, packages, kept
         self._files = CoderFiles(COPIES, copy_id)
         self._may_have_changed = False
-        self.finished = False
+        self._call_id = self._first_ask = None
+        self.finished = self.was_stopped = False
 
     def messages_to_send(self, messages: list[dict]) -> list[dict]:
-        return fit(messages, MESSAGE_TOKENS - tokens(self.schemas))
+        return fit(messages, MESSAGE_TOKENS - tokens(self.schemas), self._kept)
+
+    def in_order(self, calls: list[dict]) -> list[dict]:
+        """Questions last, so the other tools have run while the user is away. Only the first is asked."""
+        asks = [call for call in calls if call["function"]["name"] in ASKS]
+        self._first_ask = asks[0]["id"] if asks else None
+        return [call for call in calls if call not in asks] + asks[1:] + asks[:1]
+
+    def stopped(self) -> bool:
+        self.was_stopped = self.was_stopped or db.stop_requested(self._task_id)
+        return self.was_stopped
 
     def execute(self, tool_call: dict) -> str:
         name = tool_call["function"]["name"]
         self._may_have_changed = name not in self.CHANGE_NOTHING
+        self._call_id = tool_call["id"]
         if name not in [schema["function"]["name"] for schema in self.schemas]:
             return f"Error: no tool called {name}"
-        tool = self.run_command if name == "run_command" else getattr(self._files, name)
+        tool = getattr(self, name) if name in self.OWN else getattr(self._files, name)
         try:
             return tool(**json.loads(tool_call["function"]["arguments"]))
+        except NeedsUser:
+            raise
         except Exception as error:
             return f"Error: {error}"
+
+    def write_file(self, name: str, content: str) -> str:
+        result = self._files.write_file(name, content)
+        if project_copy.is_ignored(COPIES, self._copy_id, name):
+            result += ". Git ignores this file, so it will not reach the user when they approve."
+        return result
+
+    def _check_ask(self, text: str, what: str) -> None:
+        if self._call_id != self._first_ask:
+            raise ValueError("Ask one question at a time. Ask this again once the first is answered")
+        if not text.strip() or len(text) > LONGEST_ASK:
+            raise ValueError(f"the {what} must have 1 to {LONGEST_ASK} characters")
+
+    def ask_user(self, question: str) -> str:
+        self._check_ask(question, "question")
+        raise NeedsUser({"kind": "question", "call_id": self._call_id, "question": question})
+
+    def ask_for_packages(self, reason: str) -> str:
+        self._check_ask(reason, "reason")
+        now = package_list(COPIES / self._copy_id)
+        installed = self._packages
+        if now["digest"] == installed["digest"]:
+            if installed["ready"]:
+                raise ValueError("The package list has not changed. Add the packages to it first")
+            # the list is back to one already allowed, after a failed install: no need to ask again
+            self._packages, text = _set_up(self._copy_id, now, installed)
+            db.save_coder_task(self._task_id, self._pickup, packages=self._packages)
+            return text
+        raise NeedsUser({
+            "kind": "packages", "call_id": self._call_id, "reason": reason,
+            "added": sorted(set(now["entries"]) - set(installed["entries"])),
+            "removed": sorted(set(installed["entries"]) - set(now["entries"])),
+            "digest": now["digest"],
+        })
 
     def run_command(self, command: str) -> str:
         text = sandbox_client.as_text(sandbox_client.run_command(self._copy_id, command))
@@ -103,17 +162,22 @@ class CoderTools(BasicTools):
 
     def check(self) -> TestRun:
         """Run the tests, remove what they left behind, and save the result."""
-        if self._before["status"] == "not tested" and self._before.get("setup_failed"):
-            after = self._before
+        if not self._packages["ready"]:
+            after = self._before if self._before["status"] == "not tested" else not_tested(
+                "the project's packages are not installed")
         else:
             after = run_tests(self._copy_id)
         db.save_coder_task(self._task_id, self._pickup, after=after)  # first: it refuses a worker that lost the task
         project_copy.restore(COPIES, self._copy_id, self._latest)
         return after
 
-    def review(self, messages: list[dict]) -> str | None:
+    def review(self, messages: list[dict]) -> tuple[str, str] | None:
+        kinds = db.step_kinds(self._task_id)
+        since = kinds[max((i for i, kind in enumerate(kinds) if kind in USERS), default=-1) + 1:]
+        if db.last_finish_reason(self._task_id) == "length" and "cut_off" not in since:
+            return ("cut_off", "Your answer was cut off before the end. Give it again, shorter.")
         after = self.check()
-        already_sent = sum(message["role"] == "user" for message in messages) - 1  # the first is the task
+        already_sent = since.count("test_feedback")
         if not broke_something(self._before, after) or already_sent >= MAX_FEEDBACK:
             self.finished = True
             return None
@@ -125,16 +189,78 @@ class CoderTools(BasicTools):
 
 
 
-def _first_test_run(copy_id: str) -> TestRun:
+def _set_up(copy_id: str, wanted: Packages | None, previous: dict | None, original: str | None = None,
+            relock: bool | None = None) -> tuple[dict, str]:
+    """Install the copy's package list. Returns what is installed now, and the result as text."""
+    previous = previous or NOTHING_INSTALLED
+    original = previous["original"] if original is None and previous["digest"] else original
+    if relock is None:
+        relock = bool(wanted and original and wanted["digest"] != original)
+    failed = {**previous, "original": original, "ready": False}
     try:
-        result = sandbox_client.set_up(copy_id)
+        result = sandbox_client.set_up(copy_id, relock=relock)
     except SandboxUnavailable:
         raise
     except SandboxError as error:
-        return {**not_tested(str(error)), "setup_failed": True}
-    if not result["passed"]:
-        return {**not_tested("the project's packages could not be installed", result["output"]), "setup_failed": True}
-    return run_tests(copy_id)
+        return failed, f"Error: {error}"
+    if not result["passed"] or wanted is None:
+        return failed, f"Installing failed.\n\n{result['output']}"
+    return {**wanted, "original": original, "ready": True}, "The packages are installed."
+
+
+def _list(copy_id: str) -> Packages | None:
+    try:
+        return package_list(COPIES / copy_id)
+    except SandboxError:
+        return None
+
+
+def _first_test_run(copy_id: str, start: str, latest: str, packages: dict | None) -> tuple[TestRun, dict]:
+    """Test the starting point (the user's files after a clash). Installs first when nothing is installed,
+    or when the work's list adds only packages the user already allowed or listed themselves."""
+    project_copy.restore(COPIES, copy_id, start)
+    users = _list(copy_id)
+    project_copy.restore(COPIES, copy_id, latest)
+    wanted = _list(copy_id)
+    problem = None
+    if packages is None:
+        packages, text = _set_up(copy_id, wanted, None, original=users and users["digest"], relock=False)
+        problem = None if packages["ready"] else text
+    elif wanted and wanted["digest"] != packages["digest"] and set(wanted["entries"]) <= (
+            set(packages["entries"]) | set(users["entries"] if users else [])):
+        packages, _ = _set_up(copy_id, wanted, packages, original=users and users["digest"])
+    if problem is not None:
+        reason, _, output = problem.partition("\n\n")
+        reason = reason.removeprefix("Error: ") if reason.startswith("Error:") else (
+            "the project's packages could not be installed")
+        before = {**not_tested(reason, output), "setup_failed": True}
+    else:
+        project_copy.restore(COPIES, copy_id, start)
+        before = run_tests(copy_id)
+    project_copy.restore(COPIES, copy_id, latest)
+    return before, packages
+
+
+def _install_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, packages: dict) -> dict:
+    """The user allowed the packages: install them, then give the Coder the result."""
+    now = _list(copy_id)
+    if now is None or now["digest"] != ask["digest"]:
+        text = "The package list changed after the user allowed it, so nothing was installed. Ask again."
+    else:
+        packages, text = _set_up(copy_id, now, packages)
+        if packages["ready"]:
+            text = "The user allowed it and the packages are installed."
+            if any(entry.startswith("uv.lock ") for entry in now["entries"]):
+                text += " Tell the user to run 'uv lock' after approving, because uv.lock does not list them."
+        else:
+            text = ("The user allowed it, but installing failed, so commands cannot run until it works. Fix the "
+                    "list and call ask_for_packages again, or put the list back as it was to get the old packages "
+                    f"back.\n\n{text}")
+    with db.locked_task(task_id, pickup) as task:
+        task.add_step("user_answer", {"role": "tool", "tool_call_id": ask["call_id"], "name": "ask_for_packages",
+                                      "content": text})
+        task.change(ask=None, packages=packages)
+    return packages
 
 
 def _stop_old_command(copy_id: str) -> None:
@@ -161,17 +287,20 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
     task = db.get_coder_task(task_id)
     copy_id = task["copy_id"]
     _stop_old_command(copy_id)  # a crashed worker's command may still be changing files
-    latest = db.last_save_point(task_id) or project_copy.base(COPIES, copy_id)
+    start = task["base"] or project_copy.base(COPIES, copy_id)
+    latest = db.last_save_point(task_id) or start
     project_copy.restore(COPIES, copy_id, latest)
 
-    before = task["before"]
+    before, packages = task["before"], task["packages"]
     if before is None:
-        before = _first_test_run(copy_id)
-        project_copy.restore(COPIES, copy_id, latest)
-        db.save_coder_task(task_id, pickup, before=before)
+        before, packages = _first_test_run(copy_id, start, latest, packages)
+        db.save_coder_task(task_id, pickup, before=before, packages=packages)
+    if task["ask"] and task["ask"].get("allowed"):
+        packages = _install_allowed(task_id, pickup, copy_id, task["ask"], packages)
 
     (saved, last_step_number, last_reply) = resume(task_id)
-    toolset = CoderTools(task_id, pickup, copy_id, before, latest)
+    kept = frozenset({1} | {i + 2 for i, kind in enumerate(db.step_kinds(task_id)) if kind in KEPT})
+    toolset = CoderTools(task_id, pickup, copy_id, before, latest, packages, kept)
     outcome = "out of budget"
     try:
         run_task(
@@ -186,11 +315,19 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
             pickup=pickup,
             spent=db.spent(task_id),
         )
+    except NeedsUser as asked:
+        with db.locked_task(task_id, pickup) as locked:
+            locked.change(status="waiting", ask=asked.args[0], stop=False)
+        return
     except AILimitReached:
         outcome = "AI limit reached"
     if toolset.finished:
-        outcome = "finished"
-    else:
-        toolset.check()
-    db.save_coder_task(task_id, pickup, outcome=outcome)
-    db.update_task_status(task_id, "done", pickup)
+        with db.locked_task(task_id, pickup) as locked:
+            locked.change(status="done", outcome="finished", stop=False)
+        return
+    if toolset.was_stopped:
+        outcome = "You stopped it"
+    toolset.check()
+    with db.locked_task(task_id, pickup) as locked:
+        locked.change(status="waiting", outcome=outcome, ask={"kind": "paused", "reason": outcome}, stop=False)
+
