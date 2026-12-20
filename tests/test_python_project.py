@@ -1,0 +1,94 @@
+import tomllib
+
+import pytest
+
+from harness.python_project import SandboxError, clean_package_list
+
+PYPROJECT = """
+[project]
+name = "shop"
+dynamic = ["version"]
+requires-python = ">=3.12"
+dependencies = ["idna>=3"]
+[project.optional-dependencies]
+test = ["six"]
+docs = ["sphinx"]
+[dependency-groups]
+dev = ["pytest", {include-group = "lint"}]
+lint = ["ruff"]
+[build-system]
+requires = ["hatchling"]
+[tool.uv]
+no-binary-package = ["idna"]
+"""
+SYNC = "uv sync --no-config --no-build --no-install-project"
+
+
+def write(folder, **files):
+    for name, text in files.items():
+        (folder / name.replace("__", ".")).write_bytes(text if isinstance(text, bytes) else text.encode())
+
+
+def test_pyproject_keeps_only_names_and_versions(tmp_path):
+    write(tmp_path, pyproject__toml=PYPROJECT, requirements__txt="ignored")
+    files, commands = clean_package_list(tmp_path)
+    assert tomllib.loads(files["pyproject.toml"]) == {
+        "project": {"name": "shop", "version": "0", "requires-python": ">=3.12", "dependencies": ["idna>=3"],
+                    "optional-dependencies": {"test": ["six"], "docs": ["sphinx"]}},
+        "dependency-groups": {"dev": ["pytest", "ruff"]},
+    }
+    assert list(files) == ["pyproject.toml"]
+    assert commands == [f"{SYNC} --extra test"]
+
+
+def test_lock_file_is_passed_on_and_used_exactly(tmp_path):
+    write(tmp_path, pyproject__toml=PYPROJECT, uv__lock="version = 1\n")
+    files, commands = clean_package_list(tmp_path)
+    assert files["uv.lock"] == "version = 1\n"
+    assert commands == [f"{SYNC} --frozen --extra test"]
+
+
+def test_requirements_files_are_joined(tmp_path):
+    write(tmp_path,
+          pyproject__toml="[tool.ruff]\n",
+          requirements__txt=b"\xef\xbb\xbf# web\r\nidna==3.22 \\\r\n    --hash=sha256:ab\r\n\r\nsix  # small\r\n")
+    (tmp_path / "requirements-dev.txt").write_bytes("-r requirements.txt\r\npytest\r\n".encode("utf-16"))
+    files, commands = clean_package_list(tmp_path)
+    assert sorted(files["requirements.txt"].splitlines()) == ["idna==3.22 --hash=sha256:ab", "pytest", "six"]
+    assert commands == ["uv venv --no-config /env/venv",
+                        "uv pip install --no-config --no-build -r requirements.txt"]
+
+
+@pytest.mark.parametrize("line", [
+    "-e .", "  --editable=.", "--no-binary :all:", "--index-url https://example.com", "-r other.txt",
+    "idna --no-binary idna", "idna --config-settings=x=y", "./local", "git+https://example.com/x.git",
+])
+def test_other_requirement_lines_are_refused_by_name(tmp_path, line):
+    write(tmp_path, requirements__txt=f"six\n{line}\n")
+    with pytest.raises(SandboxError) as error:
+        clean_package_list(tmp_path)
+    assert line.strip() in str(error.value)
+
+
+@pytest.mark.parametrize("files, message", [
+    ({}, "pyproject.toml or requirements.txt"),
+    ({"pyproject__toml": "[project"}, "pyproject.toml could not be read"),
+    ({"pyproject__toml": '[project]\nname="a"\ndynamic=["dependencies"]'}, "build code"),
+    ({"pyproject__toml": '[project]\nname="a"\n[tool.uv.sources]\nb={path="b"}'}, "uv.lock"),
+    ({"pyproject__toml": '[project]\nname="a"\n[[tool.uv.index]]\nurl="https://example.com"'}, "uv.lock"),
+])
+def test_unusable_projects_are_refused(tmp_path, files, message):
+    write(tmp_path, **files)
+    with pytest.raises(SandboxError, match=message):
+        clean_package_list(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["pyproject.toml", "uv.lock", "requirements.txt"])
+def test_shortcuts_are_refused(tmp_path, monkeypatch, name):
+    write(tmp_path, requirements__txt="six")
+    if name != "requirements.txt":
+        write(tmp_path, pyproject__toml=PYPROJECT, uv__lock="version = 1\n")
+    # Windows needs special rights to create a real one
+    monkeypatch.setattr("pathlib.Path.is_symlink", lambda path: path.name == name)
+    with pytest.raises(SandboxError, match="shortcut"):
+        clean_package_list(tmp_path)
