@@ -34,8 +34,8 @@ You are the Coder. You work in a copy of the user's Python project and change it
 - Add or update tests when behaviour changes. Never delete or weaken a test to make it pass.
 - Run the tests with run_command before you finish: pytest -q
 - Commands have no internet.
-- If a decision is the user's and would change the result, use ask_user. Give the choices and the one you
-  would pick. Do not ask about details you can settle by looking at the project.
+- If a decision is the user's and would change the result, use ask_user. Write the choices, and the one you
+  would pick, inside the question. Do not ask about details you can settle by looking at the project.
 - To use a new package, add it to the project's package list, then call ask_for_packages.
 - If a file contains <<<<<<< and >>>>>>> marks, both you and the user changed it. Keep what each was trying to do.
 
@@ -51,7 +51,8 @@ def _instructions(before: TestRun) -> str:
         return INSTRUCTIONS
     names = ", ".join(failing[:20]) + (f" and {len(failing) - 20} more" if len(failing) > 20 else "")
     return (f"{INSTRUCTIONS}\n\nThese tests already failed before you started: {names}. "
-            "Leave them alone unless the task is about them.")
+            "Do not make them pass, by changing either the tests or the code they check, unless the task is about "
+            "them. Mention them in your final answer instead.")
 
 
 def _schema(name: str, description: str, /, optional: tuple = (), **parameters: str) -> dict:

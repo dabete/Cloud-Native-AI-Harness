@@ -78,8 +78,8 @@ The new starting point, the message and its save point are saved together, so a 
 Added to the Coder's instructions:
 
 ```text
-- If a decision is the user's and would change the result, use ask_user. Give the choices and the one you
-  would pick. Do not ask about details you can settle by looking at the project.
+- If a decision is the user's and would change the result, use ask_user. Write the choices, and the one you
+  would pick, inside the question. Do not ask about details you can settle by looking at the project.
 - To use a new package, add it to the project's package list, then call ask_for_packages.
 - If a file contains <<<<<<< and >>>>>>> marks, both you and the user changed it. Keep what each was trying to do.
 ```
@@ -104,3 +104,4 @@ Internet for a command (piece 6b), the web page and its notifications (piece 7),
 - "Add free delivery for big orders." (14 requests, 31,029 tokens) asked after 8 requests: what fee, what threshold, and where in the code. After the answer it carried on, added `cost_with_delivery()` and 2 tests, and all 5 tests passed. Pausing, answering and carrying on work with a real model.
 - **Its first question failed**: it called `ask_user` with a `choices` argument, which the tool does not take, and got `Error: ... unexpected keyword argument 'choices'`. It asked again without it, at the cost of one request. The instructions tell it to "give the choices", which likely invites the argument.
 - **Both tasks added `owner = "nobody"` to `Cart`** to make `test_old_problem` pass, although the instructions name that test as already failing and say to leave it alone. Not editing the test file is not enough: it changed the code under the test instead.
+- **Both fixed by wording only** (chosen by the user on 2026-12-20): the instructions now say to write the choices, and the one it would pick, inside the question; and not to make already-failing tests pass, by changing either the tests or the code they check, but to mention them in the final answer. A `choices` argument and a review line for tests that started passing were left for later, if the wording is not enough.

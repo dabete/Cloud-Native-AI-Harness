@@ -451,8 +451,10 @@ def test_put_back_leaves_a_newer_workers_files_alone(world, monkeypatch):
 
 @pytest.mark.parametrize("already, told", [
     ([], None),
-    (["a", "b"], "These tests already failed before you started: a, b. Leave them alone"),
-    ([f"t{n:02}" for n in range(25)], "t19 and 5 more. Leave them alone"),  # a long list would fill the message
+    # the model once read "leave them alone" as "do not edit the test" and changed the code under it instead
+    (["a", "b"], "These tests already failed before you started: a, b. Do not make them pass, by changing either "
+                 "the tests or the code they check"),
+    ([f"t{n:02}" for n in range(25)], "t19 and 5 more. Do not make them pass"),  # a long list would fill the message
 ])
 def test_coder_is_told_what_already_failed(world, monkeypatch, already, told):
     w = world([answers("Done")])
@@ -461,6 +463,11 @@ def test_coder_is_told_what_already_failed(world, monkeypatch, already, told):
     instructions = w.requests[0][0]["content"]
     assert instructions.startswith(coder.INSTRUCTIONS)
     assert (told in instructions) if told else (instructions == coder.INSTRUCTIONS)
+
+
+def test_choices_belong_inside_the_question():
+    # "Give the choices" once made the model send ask_user a choices argument it does not take
+    assert "Write the choices, and the one you would pick, inside the question" in " ".join(coder.INSTRUCTIONS.split())
 
 
 # ---------- the user, as coder_actions will do it ----------
