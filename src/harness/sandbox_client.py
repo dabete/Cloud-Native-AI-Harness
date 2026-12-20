@@ -25,8 +25,8 @@ def _ask(path: str, minutes: int, **body):
     return response.json()
 
 
-def set_up(copy_id: str) -> "Result":
-    return _ask("/setup", 15, copy_id=copy_id)
+def set_up(copy_id: str, relock: bool = False) -> "Result":
+    return _ask("/setup", 15, copy_id=copy_id, relock=relock)
 
 
 def run_command(copy_id: str, command: str) -> "Result":
@@ -37,7 +37,12 @@ def stop(copy_id: str) -> None:
     _ask("/stop", 1, copy_id=copy_id)
 
 
-def as_text(result: "Result") -> str:
+def remove_packages(copy_id: str) -> None:
+    _ask("/remove-packages", 1, copy_id=copy_id)
+
+
+def as_text(
+result: "Result") -> str:
     code = "" if result["exit_code"] is None else f" (exit code {result['exit_code']})"
     return f"{'Passed' if result['passed'] else 'Failed'}{code}\n\n{result['output']}"
 

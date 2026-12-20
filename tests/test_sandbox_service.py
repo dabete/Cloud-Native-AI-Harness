@@ -24,16 +24,17 @@ def connected(monkeypatch):
 
 
 def test_requests_reach_the_sandbox(connected, monkeypatch):
-    monkeypatch.setattr(service, "set_up", lambda copy_id: {**RESULT, "output": copy_id})
+    monkeypatch.setattr(service, "set_up", lambda copy_id, relock: {**RESULT, "output": f"{copy_id} {relock}"})
     monkeypatch.setattr(service, "run_command", lambda copy_id, command: {**RESULT, "output": f"{copy_id} {command}"})
     monkeypatch.setattr(service, "run_python", lambda code: f"ran {code}")
-    assert sandbox_client.set_up("ab12cd34") == {**RESULT, "output": "ab12cd34"}
+    assert sandbox_client.set_up("ab12cd34") == {**RESULT, "output": "ab12cd34 False"}
+    assert sandbox_client.set_up("ab12cd34", relock=True) == {**RESULT, "output": "ab12cd34 True"}
     assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest"}
     assert tool_definitions.run_python("1") == "ran 1"
 
 
 def test_refusals_come_back_as_they_are(connected, monkeypatch):
-    def refuse(copy_id):
+    def refuse(copy_id, relock):
         raise SandboxError("the reason")
 
     monkeypatch.setattr(service, "set_up", refuse)
@@ -42,7 +43,8 @@ def test_refusals_come_back_as_they_are(connected, monkeypatch):
 
 
 def test_unexpected_failure_is_explained(connected, monkeypatch):
-    monkeypatch.setattr(service, "set_up", lambda copy_id: 1 / 0)
+    monkeypatch.setattr(service, "set_up", lambda copy_id, relock: 1 / 0)
+
     with pytest.raises(SandboxUnavailable, match="sandbox service failed"):
         sandbox_client.set_up("ab12cd34")
 
@@ -69,3 +71,10 @@ def test_stop_reaches_the_sandbox(connected, monkeypatch):
 def test_result_as_text():
     assert sandbox_client.as_text(RESULT) == "Passed (exit code 0)\n\nok"
     assert sandbox_client.as_text({"passed": False, "exit_code": None, "output": "slow"}) == "Failed\n\nslow"
+
+
+def test_remove_packages_reaches_the_sandbox(connected, monkeypatch):
+    removed = []
+    monkeypatch.setattr(service, "remove_packages", removed.append)
+    assert sandbox_client.remove_packages("ab12cd34") is None
+    assert removed == ["ab12cd34"]

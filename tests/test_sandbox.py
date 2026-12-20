@@ -250,3 +250,20 @@ def test_stop_removes_a_running_command(ready):
     old = ready.existing[f"sandbox-{ID}"] = FakeContainer()
     sandbox.stop(ID)
     assert old.removed and ready.started == []
+
+
+def test_remove_packages_stops_and_deletes(ready, tmp_path):
+    old = ready.existing[f"sandbox-{ID}"] = FakeContainer()
+    sandbox.remove_packages(ID)
+    assert old.removed and not (tmp_path / "envs" / ID).exists()
+    sandbox.remove_packages(ID)  # already gone
+    with pytest.raises(SandboxError, match="no copy with that ID"):
+        sandbox.remove_packages("../x")
+
+
+def test_setup_can_leave_the_lock_open(fake, tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sandbox, "clean_package_list", lambda copy, relock=False: seen.append(relock) or (
+        {"requirements.txt": "pytest\n"}, ["true"]))
+    sandbox.set_up(ID, relock=True)
+    assert seen == [True]

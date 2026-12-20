@@ -4,11 +4,13 @@ Settings in the project's own files can make uv run a package's code while insta
 never passed on as they are.
 """
 import codecs
+import hashlib
 import json
 import re
 import shlex
 import tomllib
 from pathlib import Path
+from typing import TypedDict
 
 TEST_EXTRAS = ("dev", "test", "tests")
 # [tool.uv] settings that change which packages are installed; a uv.lock already includes their effect
@@ -16,6 +18,11 @@ NEED_LOCK = ("sources", "index", "index-url", "extra-index-url", "find-links",
              "constraint-dependencies", "override-dependencies")
 # a package name, then the end or the start of a version, extras, marker or address
 REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?=$|[\[ <>=!~;@])")
+
+
+class Packages(TypedDict):
+    entries: list[str]  # sorted: each requirement, "Python <version>" and "uv.lock <first 12 of its sha256>"
+    digest: str  # changes whenever what would be installed changes
 
 
 class SandboxError(Exception):
@@ -40,8 +47,29 @@ def _python_option(copy: Path) -> str:
     return f" --python {version}" if version else ""
 
 
-def clean_package_list(copy: Path) -> tuple[dict[str, str], list[str]]:
-    """The files to write (name -> text), and the uv commands that install from them."""
+def package_list(copy: Path) -> Packages:
+    """What setup would install, in a form the user can compare."""
+    files, commands = clean_package_list(copy)
+    if "pyproject.toml" in files:
+        project = tomllib.loads(files["pyproject.toml"])
+        extras = project["project"].get("optional-dependencies", {})
+        entries = [*project["project"]["dependencies"], *project.get("dependency-groups", {}).get("dev", []),
+                   *(name for extra in TEST_EXTRAS for name in extras.get(extra, []))]
+    else:
+        entries = [line for line in files["requirements.txt"].splitlines() if line]
+
+    version = re.search(r"--python (\S+)", commands[0])
+    if version:
+        entries.append(f"Python {version[1]}")
+    if "uv.lock" in files:
+        entries.append(f"uv.lock {hashlib.sha256(files['uv.lock'].encode()).hexdigest()[:12]}")
+    digest = hashlib.sha256(json.dumps([files, commands], sort_keys=True).encode()).hexdigest()
+    return {"entries": sorted(set(entries)), "digest": digest}
+
+
+def clean_package_list(copy: Path, relock: bool = False) -> tuple[dict[str, str], list[str]]:
+    """The files to write (name -> text), and the uv commands that install from them.
+    relock: the list changed, so the lock file may not name every package and cannot be used exactly."""
     python = _python_option(copy)
     text = _read(copy / "pyproject.toml")
     if text is not None:
@@ -50,7 +78,7 @@ def clean_package_list(copy: Path) -> tuple[dict[str, str], list[str]]:
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise SandboxError(f"pyproject.toml could not be read: {error}") from None
         if "project" in pyproject:
-            return _from_pyproject(pyproject, _read(copy / "uv.lock"), python)
+            return _from_pyproject(pyproject, _read(copy / "uv.lock"), python, relock)
     requirements = {path.name: _read(path) for path in sorted(copy.glob("requirements*.txt"))}
     requirements = {name: text for name, text in requirements.items() if text is not None}
     if not requirements:
@@ -87,7 +115,8 @@ def _group(groups: dict, name: str, seen: set, inside: tuple = ()) -> list[str]:
     return found
 
 
-def _from_pyproject(pyproject: dict, lock: bytes | None, python: str) -> tuple[dict[str, str], list[str]]:
+def _from_pyproject(pyproject: dict, lock: bytes | None, python: str,
+                    relock: bool = False) -> tuple[dict[str, str], list[str]]:
     project = _table(pyproject["project"], "[project]")
     if {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])):
         raise SandboxError("This project works out its packages by running its own build code, "
@@ -97,6 +126,10 @@ def _from_pyproject(pyproject: dict, lock: bytes | None, python: str) -> tuple[d
     if lock is None and special:
         raise SandboxError(f"This project has special package settings ([tool.uv] {', '.join(special)}), "
                            "so it needs a uv.lock file. Run 'uv lock' to make one.")
+    if relock and lock is not None and special:
+        # without --frozen, uv would look these packages up itself, ignoring the settings that were removed
+        raise SandboxError(f"This project has special package settings ([tool.uv] {', '.join(special)}), "
+                           "so new packages cannot be added here. Add them and run 'uv lock' yourself.")
 
     extras = _table(project.get("optional-dependencies", {}), "optional-dependencies")
     lines = ["[project]", f"name = {json.dumps(str(project.get('name', 'project')))}", 'version = "0"']
@@ -116,7 +149,8 @@ def _from_pyproject(pyproject: dict, lock: bytes | None, python: str) -> tuple[d
     command = "uv sync --no-config --no-build --no-install-project" + python
     if lock is not None:
         files["uv.lock"] = lock.decode("utf-8", errors="replace")
-        command += " --frozen"
+        command += "" if relock else " --frozen"
+
     command += "".join(f" --extra {shlex.quote(name)}" for name in extras if name in TEST_EXTRAS)
     return files, [command]
 

@@ -135,3 +135,36 @@ def test_group_that_includes_itself_is_refused(tmp_path):
                                     'dev = [{include-group = "b"}]\nb = [{include-group = "dev"}]\n')
     with pytest.raises(SandboxError, match="includes itself"):
         clean_package_list(tmp_path)
+
+
+def test_package_list_names_every_change(tmp_path):
+    import hashlib
+    from harness.python_project import package_list
+    write(tmp_path, pyproject__toml=PYPROJECT.replace('"six"', '"pytest"'), uv__lock="version = 1\n")
+    (tmp_path / ".python-version").write_text("3.12\n")
+
+    found = package_list(tmp_path)
+    lock = hashlib.sha256(b"version = 1\n").hexdigest()[:12]
+    assert found["entries"] == ["Python 3.12", "idna>=3", "pytest", "ruff", f"uv.lock {lock}"]
+    write(tmp_path, uv__lock="version = 2\n")
+    changed = package_list(tmp_path)
+    assert changed["entries"] != found["entries"] and changed["digest"] != found["digest"]
+
+
+def test_package_list_of_requirements(tmp_path):
+    from harness.python_project import package_list
+    write(tmp_path, requirements__txt="six\n# note\nidna==3.4\n")
+    assert package_list(tmp_path)["entries"] == ["idna==3.4", "six"]
+
+
+def test_relock_drops_frozen(tmp_path):
+    write(tmp_path, pyproject__toml=PYPROJECT, uv__lock="version = 1\n")
+    assert "--frozen" in clean_package_list(tmp_path)[1][0]
+    assert "--frozen" not in clean_package_list(tmp_path, relock=True)[1][0]
+
+
+def test_relock_refuses_special_settings(tmp_path):
+    write(tmp_path, pyproject__toml=PYPROJECT + 'sources = {idna = {path = "x"}}\n', uv__lock="version = 1\n")
+    clean_package_list(tmp_path)
+    with pytest.raises(SandboxError, match="run 'uv lock' yourself"):
+        clean_package_list(tmp_path, relock=True)

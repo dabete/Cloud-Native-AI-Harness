@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .python_project import SandboxError
-from .sandbox import Result, remove_leftovers, run_command, run_python, set_up, stop
+from .sandbox import Result, remove_leftovers, remove_packages, run_command, run_python, set_up, stop
 
 
 @asynccontextmanager
@@ -20,6 +20,11 @@ app = FastAPI(lifespan=lifespan)
 
 class CopyRequest(BaseModel):
     copy_id: str
+
+
+class SetupRequest(BaseModel):
+    copy_id: str
+    relock: bool = False
 
 
 class RunRequest(BaseModel):
@@ -37,8 +42,8 @@ def sandbox_error(request: Request, error: SandboxError):
 
 
 @app.post("/setup")
-def setup(request: CopyRequest) -> Result:
-    return set_up(request.copy_id)
+def setup(request: SetupRequest) -> Result:
+    return set_up(request.copy_id, request.relock)
 
 
 @app.post("/run")
@@ -51,6 +56,12 @@ def stop_command(request: CopyRequest):
     stop(request.copy_id)
 
 
+@app.post("/remove-packages")
+def remove(request: CopyRequest):
+    remove_packages(request.copy_id)
+
+
 @app.post("/python")
+
 def python(request: PythonRequest):
     return {"output": run_python(request.code)}

@@ -137,13 +137,13 @@ def _finish(copy_id: str, container, minutes: int, offline: bool) -> Result:
     return {"passed": exit_code == 0, "exit_code": exit_code, "output": "\n\n".join([output, *notes])}
 
 
-def set_up(copy_id: str) -> Result:
+def set_up(copy_id: str, relock: bool = False) -> Result:
     """Install the packages the copy's project lists. The container sees the list, never the code."""
     _check_copy(copy_id)
     client = docker.from_env()
     with _starting:
         _remove_old(client, copy_id)  # first, so nothing can change the files while they are read
-        files, commands = clean_package_list(COPIES / copy_id)
+        files, commands = clean_package_list(COPIES / copy_id, relock=relock)
         env = ENVS / copy_id
         if env.exists():
             (env / "ready").unlink(missing_ok=True)  # first, in case deleting the rest is interrupted
@@ -200,7 +200,18 @@ def stop(copy_id: str) -> None:
         _remove_old(client, copy_id)
 
 
+def remove_packages(copy_id: str) -> None:
+    """Stop any command and delete the installed packages. The copy itself may already be gone."""
+    if not re.fullmatch(r"[0-9a-f]{8}", copy_id):
+        raise SandboxError("There is no copy with that ID.")
+    client = docker.from_env()
+    with _starting:
+        _remove_old(client, copy_id)
+        shutil.rmtree(ENVS / copy_id, ignore_errors=True)
+
+
 def remove_leftovers() -> None:
+
     """Remove sandboxes left running when the service last stopped."""
     for container in docker.from_env().containers.list(all=True, filters={"label": LABEL}):
         _remove(container)
