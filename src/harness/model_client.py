@@ -1,3 +1,4 @@
+import math
 import os
 import time
 from collections.abc import Mapping
@@ -9,8 +10,13 @@ from openai import BadRequestError, OpenAI, RateLimitError
 
 # several workers share one per-minute token limit, so allow enough tries to outlast a minute
 MAX_TRIES = 10
+LONGEST_WAIT = 300  # seconds; a longer one means the daily limit is used up
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_MODEL = "openai/gpt-oss-20b"
+
+
+class AILimitReached(Exception):
+    """The message is shown to the user."""
 
 
 @dataclass
@@ -29,8 +35,11 @@ def create_with_retry(client, **kwargs):
         try:
             return client.chat.completions.create(**kwargs)
         except RateLimitError as e:
-            wait = e.response.headers.get("retry-after")
-            wait = float(wait) if wait else 2**attempt  # no header: exponential backoff
+            asked = e.response.headers.get("retry-after")
+            wait = float(asked) if asked else 2**attempt  # no header: exponential backoff
+            if asked and wait > LONGEST_WAIT:
+                raise AILimitReached("The AI's usage limit is reached. "
+                                     f"It asked to wait {math.ceil(wait / 60)} minutes.") from None
             print(f"Rate limited, waiting {wait}s...")
             time.sleep(wait)
         except BadRequestError as e:

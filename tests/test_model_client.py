@@ -110,3 +110,25 @@ def test_empty_values_count_as_missing():
     assert ai_settings(env) == ("https://api.groq.com/openai/v1", "g", "openai/gpt-oss-20b")
     with pytest.raises(ValueError, match="AI_MODEL"):
         ai_settings({"AI_BASE_URL": "http://localhost:11434/v1", "AI_MODEL": ""})
+
+
+def rate_limited(wait):
+    error = api_error(RateLimitError, 429, "slow down")
+    error.response.headers["retry-after"] = str(wait)
+    return error
+
+
+def test_long_wait_means_the_limit_is_used_up(monkeypatch):
+    slept = []
+    monkeypatch.setattr(model_client.time, "sleep", slept.append)
+    with pytest.raises(model_client.AILimitReached, match="6 minutes"):
+        make_client(rate_limited(301)).ask([], [])
+    assert slept == []
+
+
+def test_shorter_waits_are_waited_out(monkeypatch):
+    slept = []
+    monkeypatch.setattr(model_client.time, "sleep", slept.append)
+    reply = make_client(rate_limited(300), completion({"content": "hi"}))
+    assert reply.ask([], []).message["content"] == "hi"
+    assert slept == [300.0]
