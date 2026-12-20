@@ -65,6 +65,16 @@ def create_tables():
                     ADD COLUMN IF NOT EXISTS seconds real
             """)
 
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS coder_tasks (
+                    task_id integer PRIMARY KEY REFERENCES tasks(id),
+                    copy_id text NOT NULL,
+                    before jsonb,
+                    after jsonb,
+                    outcome text
+                )
+            """)
+
 
 # is connecting to the database each time the most efficient solution out there?
 def add_task(prompt, status):
@@ -79,6 +89,38 @@ def add_task(prompt, status):
                 (prompt, status),
             )
             return cur.fetchone()[0]
+
+
+def add_coder_task(prompt, copy_id):
+    with psycopg.connect(DB_URL) as conn:  # one transaction, so a worker never sees half a task
+        task_id = conn.execute(
+            "INSERT INTO tasks (prompt, status) VALUES (%s, 'pending') RETURNING id", (prompt,)
+        ).fetchone()[0]
+        conn.execute("INSERT INTO coder_tasks (task_id, copy_id) VALUES (%s, %s)", (task_id, copy_id))
+        return task_id
+
+
+def get_coder_task(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        row = conn.execute(
+            "SELECT copy_id, before, after, outcome FROM coder_tasks WHERE task_id = %s", (task_id,)
+        ).fetchone()
+        return row and dict(zip(("copy_id", "before", "after", "outcome"), row))
+
+
+def save_coder_task(task_id, pickup, before=None, after=None, outcome=None):
+    """Save the values given and leave the others as they are."""
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            _check_still_ours(cur, task_id, pickup)
+            cur.execute(
+                """
+                UPDATE coder_tasks SET before = coalesce(%s, before), after = coalesce(%s, after),
+                                       outcome = coalesce(%s, outcome)
+                WHERE task_id = %s
+            """,
+                (before and Jsonb(before), after and Jsonb(after), outcome, task_id),
+            )
 
 
 def claim_task():

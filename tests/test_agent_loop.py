@@ -285,6 +285,7 @@ def statuses(monkeypatch):
     changes = []
     monkeypatch.setattr(worker, "update_task_status",
                         lambda task_id, status, pickup=None, reason=None: changes.append((status, pickup, reason)))
+    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: None)
     monkeypatch.setattr(worker, "resume", lambda task_id: ([], 0, None))
     monkeypatch.setattr(worker, "heartbeat", lambda task_id, pickup: None)
     return changes
@@ -301,6 +302,14 @@ def test_lost_task_is_not_marked_failed(statuses, monkeypatch):
     monkeypatch.setattr(worker, "run_task", lost)
     run_claimed(pickup=1)
     assert statuses == []
+
+
+def test_coder_tasks_go_to_the_coder(statuses, monkeypatch):
+    ran = []
+    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34"})
+    monkeypatch.setattr(worker, "run_coder_task", lambda *args: ran.append(args))
+    run_claimed(pickup=1)
+    assert ran == [(1, "x", 1, None, None)] and statuses == []
 
 
 def test_failed_task_keeps_the_reason(statuses, monkeypatch):

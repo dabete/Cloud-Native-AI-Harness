@@ -1,0 +1,341 @@
+"""The Coder with a fake AI, database and sandbox. A crash is simulated at every point where one could hurt."""
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+import harness.coder as coder
+import harness.coder_files as coder_files
+import harness.conversation as conversation
+import harness.project_copy as project_copy
+import harness.test_runs as test_runs
+from harness.logger import Logger
+from harness.model_client import AILimitReached, Reply
+from harness.python_project import SandboxError, SandboxUnavailable
+
+ID = "ab12cd34"
+REAL_EXECUTE = coder.CoderTools.execute
+PASSED = {"passed": True, "exit_code": 0, "output": "2 passed in 0.1s"}
+
+
+def tool_call(call_id, name, args):
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def asks_for_tools(*calls):
+    return {"role": "assistant", "tool_calls": list(calls)}
+
+
+def answers(text):
+    return {"role": "assistant", "content": text}
+
+
+def edit(call_id, old, new):
+    return tool_call(call_id, "edit_file", {"name": "app.py", "old_text": old, "new_text": new})
+
+
+def failed(*names):
+    return {"passed": False, "exit_code": 1,
+            "output": "\n".join([*(f"FAILED {name} - assert" for name in names), f"{len(names)} failed, 1 passed"])}
+
+
+class Crash(BaseException):
+    """Not an Exception, so nothing can handle it by accident: the worker is simply gone."""
+
+
+class World:
+    """Everything that outlives a worker: the database, the copy's files, and the sandbox."""
+
+    def __init__(self, monkeypatch, tmp_path, script):
+        self.copy = tmp_path / ID
+        self.copy.mkdir()
+        (self.copy / "app.py").write_bytes(b"return a - b\r\n")
+        self.script, self.requests = script, []
+        self.steps, self.status, self.calls = [], "running", []
+        self.task = {"copy_id": ID, "before": None, "after": None, "outcome": None}
+        self.pickup, self.points, self.crash_at = 0, 0, None
+        self.saved_files = {"start": self.files()}
+        self.logger = Logger(tmp_path / "run.jsonl")
+
+        monkeypatch.setattr(coder, "COPIES", tmp_path)
+        monkeypatch.setattr(coder_files, "project_files", lambda copies, copy_id: sorted(self.files()))
+        fakes = {
+            coder.project_copy: {"base": lambda copies, copy_id: "start",
+                                 "save_point": self.point(self.save_point), "restore": self.point(self.restore)},
+            coder.sandbox_client: {"stop": self.point(lambda copy_id: self.calls.append("stop")),
+                                   "set_up": self.point(lambda copy_id: self.set_up()),
+                                   "run_command": self.point(self.run_command)},
+            test_runs: {"run_command": self.point(self.run_command)},
+            coder.db: {"get_coder_task": lambda task_id: dict(self.task),
+                       "save_coder_task": self.point(self.save_coder_task),
+                       "update_task_status": self.point(self.update_status),
+                       "last_save_point": lambda task_id: next(
+                           (s["save_point"] for s in reversed(self.steps) if s["save_point"]), None),
+                       "spent": lambda task_id: (
+                           sum(s["kind"] == "model_reply" for s in self.steps),
+                           sum(s["tokens"] or 0 for s in self.steps), 0.0)},
+            conversation: {"add_step": self.point(self.add_step),
+                           "build_steps_from_task": lambda task_id: self.messages(),
+                           "fetch_saved_result": lambda task_id, call_id: next(
+                               (m for m in self.messages() if m.get("tool_call_id") == call_id), None)},
+        }
+        for module, replacements in fakes.items():
+            for name, fake in replacements.items():
+                monkeypatch.setattr(module, name, fake)
+        monkeypatch.setattr(coder.CoderTools, "execute", self.point(REAL_EXECUTE))
+
+    def point(self, action):
+        """A worker can die just before or just after this."""
+        def wrapped(*args, **options):
+            self.maybe_crash()
+            result = action(*args, **options)
+            self.maybe_crash()
+            return result
+        return wrapped  # a plain function, so it also works as a method
+
+    def maybe_crash(self):
+        self.points += 1
+        if self.points == self.crash_at:
+            raise Crash
+
+    # files
+    def files(self):
+        return {p.relative_to(self.copy).as_posix(): p.read_bytes() for p in self.copy.rglob("*") if p.is_file()}
+
+    def save_point(self, copies, copy_id, parent):
+        if self.files() == self.saved_files[parent]:
+            return parent
+        name = f"commit{len(self.saved_files)}"
+        self.saved_files[name] = self.files()
+        return name
+
+    def restore(self, copies, copy_id, commit):
+        self.calls.append("restore")
+        for name in self.files():
+            (self.copy / name).unlink()
+        for name, data in self.saved_files[commit].items():
+            (self.copy / name).write_bytes(data)
+
+    # sandbox
+    def set_up(self):
+        return PASSED
+
+    def tests(self):
+        return failed("tests/test_app.py::test_add") if b"a * b" in self.files()["app.py"] else PASSED
+
+    def run_command(self, copy_id, command):
+        if command.startswith("pytest"):
+            (self.copy / "leftover.txt").write_text("x")
+            return self.tests()
+        with open(self.copy / "made.txt", "ab") as made:
+            made.write(b"made\r\n")
+        return {"passed": True, "exit_code": 0, "output": "made it"}
+
+    # database
+    def messages(self):
+        return [step["content"] for step in self.steps]
+
+    def add_step(self, task_id, step_number, kind, content, tokens, pickup, save_point, seconds):
+        assert step_number == len(self.steps) + 1 and pickup == self.pickup
+        self.steps.append(json.loads(json.dumps(
+            {"kind": kind, "content": content, "tokens": tokens, "save_point": save_point})))
+
+    def save_coder_task(self, task_id, pickup, **values):
+        assert pickup == self.pickup and set(values) <= {"before", "after", "outcome"}
+        self.task.update(values)
+
+    def update_status(self, task_id, status, pickup=None, reason=None):
+        self.status = status
+
+    # AI
+    def ask(self, messages, tools):
+        self.requests.append(messages)
+        reply = self.script[sum(m["role"] == "assistant" for m in messages)]
+        if isinstance(reply, Exception):
+            raise reply
+        return Reply(reply, tokens=10, finish_reason="stop")
+
+    def work(self):
+        self.pickup += 1
+        coder.run_coder_task(1, "Make it add.", self.pickup, self, self.logger)
+
+    def finish(self, crash_at=None):
+        self.crash_at = crash_at
+        try:
+            self.work()
+        except Crash:
+            self.work()
+        assert self.status == "done"
+        return SimpleNamespace(files=self.files(), messages=self.messages(), **self.task)
+
+
+SCRIPT = [
+    asks_for_tools(edit("1", "a - b", "a * b")),
+    asks_for_tools(tool_call("2", "run_command", {"command": "make-a-file"}),
+                   tool_call("3", "write_file", {"name": "new.py", "content": "x\n"})),
+    answers("Done"),
+    asks_for_tools(edit("4", "a * b", "a + b")),
+    answers("Fixed"),
+]
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    def make(script=SCRIPT, name="world"):
+        (tmp_path / name).mkdir()
+        return World(monkeypatch, tmp_path / name, script)
+    return make
+
+
+def test_a_crash_anywhere_gives_the_same_result(world):
+    first = world(name="no-crash")
+    expected = first.finish()
+    assert expected.outcome == "finished"
+    assert expected.files == {"app.py": b"return a + b\r\n", "made.txt": b"made\r\n", "new.py": b"x\r\n"}
+    assert [m["role"] for m in expected.messages] == [
+        "assistant", "tool", "assistant", "tool", "tool", "assistant", "user", "assistant", "tool", "assistant"]
+    assert (expected.before["status"], expected.after["status"]) == ("passed", "passed")
+    assert first.points > 40
+    for point in range(1, first.points + 1):
+        assert world(name=f"crash{point}").finish(crash_at=point) == expected, f"crashed at point {point}"
+
+
+def test_old_command_is_stopped_before_restoring(world):
+    w = world()
+    w.finish(crash_at=30)
+    assert w.calls.count("stop") == 2
+    assert w.calls[0:2] == ["stop", "restore"]
+    second = len(w.calls) - 1 - w.calls[::-1].index("stop")
+    assert w.calls[second + 1] == "restore"
+
+
+def test_first_test_run_is_remembered(world, monkeypatch):
+    w = world([answers("Nothing to change")])
+    monkeypatch.setattr(w, "tests", lambda: failed("old"))
+    result = w.finish()
+    assert result.before["failing"] == result.after["failing"] == ["old"]
+    assert [m["role"] for m in result.messages] == ["assistant"] and result.outcome == "finished"
+
+
+def test_failures_go_back_twice_at_most(world):
+    result = world([asks_for_tools(edit("1", "a - b", "a * b")), *[answers("Done")] * 3]).finish()
+    feedback = [m["content"] for m in result.messages if m["role"] == "user"]
+    assert len(feedback) == 2 and "tests/test_app.py::test_add" in feedback[0]
+    assert (result.outcome, result.after["status"]) == ("finished", "failed")
+
+
+def refuse():
+    raise SandboxError("no list")
+
+
+@pytest.mark.parametrize("set_up, reason", [
+    (refuse, "no list"),
+    (lambda: {"passed": False, "exit_code": 1, "output": "no such package"}, "could not be installed"),
+])
+def test_setup_problem_still_lets_the_coder_work(world, monkeypatch, set_up, reason):
+    w = world([asks_for_tools(edit("1", "a - b", "a * b")), answers("Done")])
+    monkeypatch.setattr(w, "set_up", set_up)
+    result = w.finish()
+    for run in (result.before, result.after):
+        assert run["status"] == "not tested" and reason in run["reason"]
+    assert result.files["app.py"] == b"return a * b\r\n" and result.outcome == "finished"
+
+
+def test_sandbox_down_fails_the_task(world, monkeypatch):
+    def down():
+        raise SandboxUnavailable("down")
+
+    w = world()
+    monkeypatch.setattr(w, "set_up", down)
+    with pytest.raises(SandboxUnavailable):
+        w.work()
+    assert w.task["before"] is None
+
+
+@pytest.mark.parametrize("last, outcome", [
+    (AILimitReached("wait"), "AI limit reached"),
+    (None, "out of budget"),
+])
+def test_unfinished_endings_keep_the_work(world, monkeypatch, last, outcome):
+    if last is None:
+        monkeypatch.setattr(coder.LIMITS, "max_llm_calls", 1)
+    result = world([asks_for_tools(edit("1", "a - b", "a * b")), last]).finish()
+    assert result.outcome == outcome
+    if last is not None:
+        assert result.files["app.py"] == b"return a * b\r\n" and result.after["status"] == "failed"
+
+
+@pytest.mark.parametrize("call", [
+    tool_call("1", "format_disk", {}),
+    tool_call("1", "read_file", {"wrong": 1}),
+    tool_call("1", "read_file", {"name": "../secret"}),
+    {"id": "1", "type": "function", "function": {"name": "read_file", "arguments": "{bad"}},
+    {"id": "1", "type": "function", "function": {"name": "read_file", "arguments": "[1]"}},
+])
+def test_tool_errors_are_text(world, call):
+    result = world([asks_for_tools(call), answers("Done")]).finish()
+    assert result.messages[1]["content"].startswith("Error:")
+
+
+def test_long_command_output_is_cut(world, monkeypatch):
+    w = world([asks_for_tools(tool_call("1", "run_command", {"command": "x"})), answers("Done")])
+    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command: {
+        "passed": True, "exit_code": 0, "output": "START" + "x" * 20_000 + "END"})
+    content = w.finish().messages[1]["content"]
+    assert "START" in content and content.endswith("END") and len(content) < 6_200
+
+
+def test_instructions_and_task_are_always_sent(world):
+    w = world()
+    w.finish()
+    for request in w.requests:
+        assert [m["role"] for m in request[:2]] == ["system", "user"]
+        assert request[1]["content"] == "Make it add."
+
+
+def test_schemas_match_the_tools():
+    for schema in coder.CoderTools.schemas:
+        name, parameters = schema["function"]["name"], schema["function"]["parameters"]
+        method = getattr(coder_files.CoderFiles, name, None) or getattr(coder.CoderTools, name)
+        code = method.__code__
+        names = code.co_varnames[1:code.co_argcount]
+        optional = len(method.__defaults__ or ())
+        assert list(parameters["properties"]) == list(names)
+        assert parameters["required"] == list(names[:len(names) - optional])
+
+
+def test_a_crash_with_real_git(world, monkeypatch, tmp_path):
+    """The other tests fake save points, because git is slow. This one does not."""
+    project, copies = tmp_path / "project", tmp_path / "copies"
+    project.mkdir()
+    copies.mkdir()
+    (project / "app.py").write_bytes(b"return a - b\r\n")
+    for command in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "1"]):
+        subprocess.run(["git", *command], cwd=project, check=True)
+    real = {name: getattr(project_copy, name) for name in ("base", "save_point", "restore", "project_files")}
+    copy_id = project_copy.make_copy(project, copies, "here")
+
+    w = world()
+    w.copy, w.task["copy_id"] = copies / copy_id, copy_id
+    monkeypatch.setattr(w, "files", lambda: {
+        p.name: p.read_bytes() for p in w.copy.iterdir() if p.is_file()})
+    monkeypatch.setattr(coder, "COPIES", copies)
+    for name in ("base", "save_point", "restore"):
+        monkeypatch.setattr(coder.project_copy, name, real[name])
+    monkeypatch.setattr(coder_files, "project_files", real["project_files"])
+    execute = coder.CoderTools.execute
+    done = []
+
+    def crash_after_third(self, call):
+        result = execute(self, call)
+        done.append(call["id"])
+        if done == ["1", "2", "3"]:
+            raise Crash
+        return result
+
+    monkeypatch.setattr(coder.CoderTools, "execute", crash_after_third)
+    result = w.finish()
+    assert done == ["1", "2", "3", "3", "4"]
+    assert result.files == {"app.py": b"return a + b\r\n", "made.txt": b"made\r\n", "new.py": b"x\r\n"}
+    assert project_copy.approve(project, copies, copy_id, "here") == ["app.py", "made.txt", "new.py"]

@@ -2,6 +2,7 @@ import threading
 import os
 import time
 from .budget_enforcement import Budget
+from .coder import run_coder_task
 from .config import Config
 from .conversation import run_task, resume
 from .database import *
@@ -29,6 +30,9 @@ def run_claimed(task, client, budget, logger, durable):
     try:
         if pickup > MAX_PICKUPS:
             raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
+        if get_coder_task(task_id) is not None:
+            run_coder_task(task_id, prompt, pickup, client, logger)
+            return
         # a new task has no saved steps, so this is a fresh start; a reaped task carries on
         if not durable:
             delete_steps(task_id)
