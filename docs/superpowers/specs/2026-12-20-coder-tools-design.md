@@ -1,6 +1,6 @@
 # Coder tools: design
 
-**Status: waiting for the user's approval.**
+**Status: approved by the user on 2026-12-20.**
 
 Piece 5 of `docs/superpowers/plans/roadmap.md`, branch `feat/coder-tools`. It builds "The Coder's tools", "Save points and crashes" and the first steps of "A task from start to finish" from `2026-12-17-agent-library-design.md`.
 
