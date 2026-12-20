@@ -10,6 +10,17 @@ DB_URL = os.environ.get(
 )
 
 
+def storable(value):
+    """The value without the characters PostgreSQL refuses in text: zero bytes and broken emoji halves."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, list):
+        return [storable(item) for item in value]
+    if isinstance(value, dict):
+        return {storable(key): storable(item) for key, item in value.items()}
+    return value
+
+
 class LostTask(Exception):
     """Another worker has picked up this task, so this one must stop."""
 
@@ -130,7 +141,7 @@ def save_coder_task(task_id, pickup, before=None, after=None, outcome=None):
                                        outcome = coalesce(%s, outcome)
                 WHERE task_id = %s
             """,
-                (before and Jsonb(before), after and Jsonb(after), outcome, task_id),
+                (before and Jsonb(storable(before)), after and Jsonb(storable(after)), outcome, task_id),
             )
 
 
@@ -164,7 +175,7 @@ def add_step(task_id, step_number, kind, content, tokens, pickup=None, save_poin
                 INSERT INTO steps (task_id, step_number, kind, content, tokens, save_point, seconds)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
-                (task_id, step_number, kind, Jsonb(content), tokens, save_point, seconds),
+                (task_id, step_number, kind, Jsonb(storable(content)), tokens, save_point, seconds),
             )
 
 
@@ -196,7 +207,7 @@ def update_task_status(task_id, status, pickup=None, reason=None):
             _check_still_ours(cur, task_id, pickup)
             cur.execute(
                 "UPDATE tasks SET status = %s, reason = %s WHERE id = %s",
-                (status, reason, task_id),
+                (status, storable(reason), task_id),
             )
 
 

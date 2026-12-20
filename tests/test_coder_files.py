@@ -91,3 +91,10 @@ def test_shortcuts_are_followed_before_checking(tools, copy, monkeypatch):
                         lambda path, strict=False: copy.parent if path.name == "link" else real(path, strict))
     with pytest.raises(ValueError, match="not allowed"):
         tools.read_file("link")
+
+
+def test_search_does_not_follow_shortcuts_to_other_folders(tools, copy, monkeypatch):
+    real = type(copy).resolve
+    monkeypatch.setattr(type(copy), "resolve", lambda path, strict=False: (
+        copy.parent / "elsewhere/app.py" if path.name == "app.py" else real(path, strict)))
+    assert tools.search("two") == "notes.txt:1: Two things"

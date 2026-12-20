@@ -4,7 +4,7 @@ from typing import TypedDict
 
 from .sandbox_client import run_command
 
-COMMAND = "pytest -q --tb=short -rfE"
+COMMAND = "pytest --tb=short -rfE"  # no -q: with the project's own -q, pytest would print no totals
 CANNOT_TEST = {
     4: "pytest could not start",
     5: "there are no tests",
@@ -29,7 +29,9 @@ def run_tests(copy_id: str) -> TestRun:
     output = result["output"]
     if result["exit_code"] in CANNOT_TEST:
         return not_tested(CANNOT_TEST[result["exit_code"]], output)
-    failing = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", output, re.MULTILINE)
+    # log lines above the summary can start with ERROR too
+    summary = output.rpartition("short test summary info")[2] if "short test summary info" in output else ""
+    failing = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", summary, re.MULTILINE)
     passed = re.findall(r"(\d+) passed", output)
     return {
         "status": "passed" if result["passed"] else "failed",

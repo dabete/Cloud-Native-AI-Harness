@@ -10,7 +10,7 @@ import harness.worker as worker
 from harness.budget_enforcement import Budget
 from harness.config import Config
 from harness.conversation import run_task
-from harness.database import LostTask
+from harness.database import LostTask, storable
 from harness.logger import Logger
 from harness.model_client import Reply
 
@@ -323,3 +323,30 @@ def test_task_that_keeps_crashing_fails(statuses, monkeypatch):
     run_claimed(pickup=6)
     [(status, pickup, reason)] = statuses
     assert (status, pickup) == ("failed", 6) and "5 times" in reason
+
+
+def test_repeated_call_id_still_gets_its_own_result(tmp_path, saved_steps):
+    """The AI client sees only the shortened messages, so it can miss an ID used long ago."""
+    client = FakeClient([asks_for_tools(tool_call("same", "add", {"a": 1, "b": 1})),
+                         asks_for_tools(tool_call("same", "add", {"a": 2, "b": 2})), answers("ok")])
+    messages = [{"role": "user", "content": "x"}]
+    run_task(messages, client, make_budget(), Logger(tmp_path / "run.jsonl"), 1)
+    assert [m["content"] for m in tool_results(messages)] == ["2", "4"]
+    called = [c["id"] for m in messages for c in m.get("tool_calls", [])]
+    assert called == [m["tool_call_id"] for m in tool_results(messages)] and len(set(called)) == 2
+
+
+def test_text_the_database_cannot_hold_is_cleaned():
+    assert storable({"a": ["x\0y", 1, None], "b": "\ud800 é"}) == {"a": ["xy", 1, None], "b": "? é"}
+
+
+def test_failed_coder_task_is_put_back_first(statuses, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34"})
+    monkeypatch.setattr(worker, "run_coder_task", broken)
+    monkeypatch.setattr(worker, "put_back", lambda task_id, pickup: statuses.append(("put back", pickup)))
+    run_claimed(pickup=2)
+    run_claimed(pickup=6)
+    assert [s[0] for s in statuses] == ["put back", "failed", "put back", "failed"]

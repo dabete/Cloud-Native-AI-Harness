@@ -4,6 +4,7 @@ import harness.test_runs as test_runs
 from harness.test_runs import broke_something, not_tested, run_tests
 
 SUMMARY = """.F.E
+ERROR    root:app.py:3 a log line, not a test
 =========================== short test summary info ===========================
 FAILED tests/test_a.py::test_x[a b] - assert 1 == 2
 ERROR tests/test_b.py - ImportError: no module
@@ -53,3 +54,7 @@ def run(status, *failing):
 ])
 def test_only_new_failures_count(before, after, broke):
     assert broke_something(before, after) is broke
+
+
+def test_project_settings_cannot_hide_the_totals():
+    assert "-q" not in test_runs.COMMAND.split()  # with the project's own -q, pytest would print no totals

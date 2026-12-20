@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from .tools import *
 from .tool_definitions import *
 from .config import Config
@@ -91,6 +93,12 @@ def run_task(
             budget.increment_llm_calls()
             response = client.ask(toolset.messages_to_send(messages), toolset.schemas)
             reply = response.message
+            # the client saw only what was sent, so it can miss an ID from a step that was left out
+            used = {call["id"] for m in messages for call in m.get("tool_calls") or []}
+            for call in reply.get("tool_calls") or []:
+                if call["id"] in used:
+                    call["id"] = uuid4().hex[:9]
+                used.add(call["id"])
             budget.update_tokens(response.tokens)
             logger.log(
                 LogKind.MODEL_CALL,

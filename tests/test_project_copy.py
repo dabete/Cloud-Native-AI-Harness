@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 
 import pytest
@@ -277,7 +278,7 @@ def test_copy_does_not_name_the_real_project_as_origin(project, copies):
 
 
 @pytest.mark.parametrize("target, refused", [
-    ("app.py", False), ("../app.py", False), ("../../outside", True), ("/etc/passwd", True), ("C:/Windows", True),
+    ("app.py", False), ("../app.py", False), ("../../outside", True), ("/etc/passwd", True), ("C:/Windows", True), ("a/b/../../../../x", True), ("inner/../x", True),
 ])
 def test_shortcuts_out_of_the_project_are_found(project, copies, target, refused):
     copy = copies / make_copy(project, copies, "here")
@@ -298,3 +299,71 @@ def test_approval_with_a_shortcut_out_is_refused(project, copies, monkeypatch):
     with pytest.raises(CopyError, match="shortcut.*app.py"):
         approve(project, copies, copy_id, "here")
     assert files(project) == before
+
+
+def hostile_repo(folder, marker):
+    """A git project whose own settings run a command when git looks inside it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    git(folder, "init", "-q")
+    (folder / "inner.py").write_bytes(b"inner\n")
+    git(folder, "add", "-A")
+    git(folder, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "inner")
+    (folder / ".gitattributes").write_text("*.py filter=evil\n")
+    (folder / "inner.py").write_bytes(b"changed\n")
+    command = f"sh -c 'echo ran >> \"{marker.as_posix()}\"; cat'"
+    git(folder, "config", "core.fsmonitor", command)
+    git(folder, "config", "filter.evil.clean", command)
+
+
+def test_projects_inside_the_copy_cannot_run_commands(project, copies, tmp_path):
+    marker = tmp_path / "ran"
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    hostile_repo(copy / "lib", marker)
+    first = save_point(copies, copy_id, base(copies, copy_id))
+    hostile_repo(copy / "lib", marker)
+    marker.unlink(missing_ok=True)  # making the hostile project can set it off itself
+    second = save_point(copies, copy_id, first)
+    hostile_repo(copy / "lib", marker)
+    marker.unlink(missing_ok=True)
+    assert "inner.py" in show_changes(copies, copy_id)
+    restore(copies, copy_id, second)
+    assert "lib/inner.py" in approve(project, copies, copy_id, "here")
+    assert not marker.exists()
+
+
+def test_a_submodule_cannot_be_turned_against_the_app(project, copies, tmp_path, monkeypatch):
+    """The base already lists it as a git project, so git would look inside."""
+    marker = tmp_path / "ran"
+    hostile_repo(project / "sub", tmp_path / "ignored")
+    git(project / "sub", "config", "--unset", "core.fsmonitor")
+    git(project / "sub", "config", "--unset", "filter.evil.clean")
+    copy_id = make_copy(project, copies, "here")
+    shutil.copytree(project / "sub", copies / copy_id / "sub", dirs_exist_ok=True)
+    command = f"sh -c 'echo ran >> \"{marker.as_posix()}\"; cat'"
+    git(copies / copy_id / "sub", "config", "core.fsmonitor", command)
+    # as if a running command put it back right after the app removed it
+    monkeypatch.setattr(project_copy, "_remove_inner_git", lambda copy: None)
+    show_changes(copies, copy_id)
+    assert not marker.exists()
+
+
+def test_an_untouched_submodule_is_not_a_change(project, copies, tmp_path):
+    hostile_repo(project / "sub", tmp_path / "ignored")
+    git(project / "sub", "config", "--unset", "core.fsmonitor")
+    git(project / "sub", "config", "--unset", "filter.evil.clean")
+    copy_id = make_copy(project, copies, "here")
+    assert show_changes(copies, copy_id) == ""
+    assert save_point(copies, copy_id, base(copies, copy_id)) == base(copies, copy_id)
+
+
+@pytest.mark.parametrize("name", [".git", ".GIT"])
+def test_empty_project_inside_the_copy_does_not_stop_a_save_point(project, copies, name):
+    copy_id = make_copy(project, copies, "here")
+    demo = copies / copy_id / "demo"
+    demo.mkdir()
+    git(demo, "init", "-q")
+    (demo / ".git").rename(demo / name)
+    (demo / "app.py").write_bytes(b"demo\n")
+    save_point(copies, copy_id, base(copies, copy_id))
+    assert "demo/app.py" in show_changes(copies, copy_id)

@@ -1,6 +1,7 @@
 """The Coder: takes a task from a fresh copy to tested changes, and carries on after a crash."""
 import json
 import os
+import time
 from pathlib import Path
 
 from . import database as db
@@ -97,8 +98,8 @@ class CoderTools(BasicTools):
             after = self._before
         else:
             after = run_tests(self._copy_id)
-            project_copy.restore(COPIES, self._copy_id, self._latest)
-        db.save_coder_task(self._task_id, self._pickup, after=after)
+        db.save_coder_task(self._task_id, self._pickup, after=after)  # first: it refuses a worker that lost the task
+        project_copy.restore(COPIES, self._copy_id, self._latest)
         return after
 
     def review(self, messages: list[dict]) -> str | None:
@@ -126,10 +127,30 @@ def _first_test_run(copy_id: str) -> TestRun:
     return run_tests(copy_id)
 
 
+def _stop_old_command(copy_id: str) -> None:
+    """After a restart of everything, the sandbox service can take a while to answer."""
+    for _ in range(30):
+        try:
+            return sandbox_client.stop(copy_id)
+        except SandboxUnavailable:
+            time.sleep(2)
+    sandbox_client.stop(copy_id)
+
+
+def put_back(task_id: int, pickup: int) -> None:
+    """Put a failed task's files back to the last save point, so nothing half-done can be approved."""
+    db.save_coder_task(task_id, pickup)  # saves nothing, but refuses a worker that lost the task
+    copy_id = db.get_coder_task(task_id)["copy_id"]
+    try:
+        sandbox_client.stop(copy_id)
+    finally:
+        project_copy.restore(COPIES, copy_id, db.last_save_point(task_id) or project_copy.base(COPIES, copy_id))
+
+
 def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> None:
     task = db.get_coder_task(task_id)
     copy_id = task["copy_id"]
-    sandbox_client.stop(copy_id)  # a crashed worker's command may still be changing files
+    _stop_old_command(copy_id)  # a crashed worker's command may still be changing files
     latest = db.last_save_point(task_id) or project_copy.base(COPIES, copy_id)
     project_copy.restore(COPIES, copy_id, latest)
 

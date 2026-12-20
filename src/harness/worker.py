@@ -2,7 +2,7 @@ import threading
 import os
 import time
 from .budget_enforcement import Budget
-from .coder import run_coder_task
+from .coder import put_back, run_coder_task
 from .config import Config
 from .conversation import run_task, resume
 from .database import *
@@ -27,10 +27,12 @@ def run_claimed(task, client, budget, logger, durable):
     thread = threading.Thread(target=heartbeat_loop, args=(task_id, pickup, stop))
     thread.start()
 
+    is_coder = False
     try:
+        is_coder = get_coder_task(task_id) is not None
         if pickup > MAX_PICKUPS:
             raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
-        if get_coder_task(task_id) is not None:
+        if is_coder:
             run_coder_task(task_id, prompt, pickup, client, logger)
             return
         # a new task has no saved steps, so this is a fresh start; a reaped task carries on
@@ -54,6 +56,13 @@ def run_claimed(task, client, budget, logger, durable):
     except Exception as e:
         print(f"Task {task_id} failed: {e}")
         try:
+            if is_coder:
+                try:
+                    put_back(task_id, pickup)
+                except LostTask:
+                    raise
+                except Exception as problem:
+                    print(f"Could not put back the files of task {task_id}: {problem}")
             update_task_status(task_id, "failed", pickup, reason=str(e))
         except LostTask as lost:
             print(lost)

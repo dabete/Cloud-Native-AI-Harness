@@ -75,7 +75,7 @@ class CoderFiles:
             if path.is_symlink() or not path.is_file():
                 continue
             try:
-                lines = _text(path).splitlines()
+                lines = _text(self._path(name)).splitlines()  # a folder on the way can be a shortcut too
             except ValueError:
                 continue
             for number, line in enumerate(lines, 1):
@@ -136,7 +136,7 @@ class CoderFiles:
                 break
             if path.is_file() and not path.is_symlink():
                 try:
-                    votes.append(_uses_windows_endings(_text(path)))
+                    votes.append(_uses_windows_endings(_text(self._path(name))))
                 except ValueError:
                     pass
         return sum(votes) * 2 > len(votes)

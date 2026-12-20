@@ -10,6 +10,7 @@ import harness.coder_files as coder_files
 import harness.conversation as conversation
 import harness.project_copy as project_copy
 import harness.test_runs as test_runs
+from harness.database import LostTask
 from harness.logger import Logger
 from harness.model_client import AILimitReached, Reply
 from harness.python_project import SandboxError, SandboxUnavailable
@@ -37,7 +38,7 @@ def edit(call_id, old, new):
 
 def failed(*names):
     return {"passed": False, "exit_code": 1,
-            "output": "\n".join([*(f"FAILED {name} - assert" for name in names), f"{len(names)} failed, 1 passed"])}
+            "output": "\n".join(["=== short test summary info ===", *(f"FAILED {name} - assert" for name in names), f"{len(names)} failed, 1 passed"])}
 
 
 class Crash(BaseException):
@@ -339,3 +340,43 @@ def test_a_crash_with_real_git(world, monkeypatch, tmp_path):
     assert done == ["1", "2", "3", "3", "4"]
     assert result.files == {"app.py": b"return a + b\r\n", "made.txt": b"made\r\n", "new.py": b"x\r\n"}
     assert project_copy.approve(project, copies, copy_id, "here") == ["app.py", "made.txt", "new.py"]
+
+
+def test_sandbox_that_is_still_starting_is_waited_for(world, monkeypatch):
+    tries = []
+
+    def starting(copy_id):
+        tries.append(1)
+        if len(tries) < 4:
+            raise SandboxUnavailable("starting")
+
+    w = world()
+    monkeypatch.setattr(coder.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(coder.sandbox_client, "stop", starting)
+    assert w.finish().outcome == "finished" and len(tries) == 4
+    monkeypatch.setattr(coder.sandbox_client, "stop", lambda copy_id: refuse_service())
+    with pytest.raises(SandboxUnavailable):
+        w.work()
+
+
+def refuse_service():
+    raise SandboxUnavailable("down")
+
+
+def test_put_back_removes_what_no_step_describes(world):
+    w = world()
+    w.pickup = 1
+    (w.copy / "half.py").write_text("half")
+    coder.put_back(1, 1)
+    assert w.files() == {"app.py": b"return a - b\r\n"} and w.calls == ["stop", "restore"]
+
+
+def test_put_back_leaves_a_newer_workers_files_alone(world, monkeypatch):
+    def lost(task_id, pickup, **values):
+        raise LostTask
+
+    w = world()
+    monkeypatch.setattr(coder.db, "save_coder_task", lost)
+    with pytest.raises(LostTask):
+        coder.put_back(1, 1)
+    assert w.calls == []

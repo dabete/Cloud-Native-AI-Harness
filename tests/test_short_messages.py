@@ -1,4 +1,7 @@
 import copy
+import json
+
+import pytest
 
 from harness.short_messages import fit, tokens
 
@@ -59,3 +62,34 @@ def test_test_feedback_is_kept():
     sent = fit(HEAD + exchange(1, 9000) + feedback, 1500)
     check_valid(sent)
     assert sent[-2:] == feedback
+
+
+def result(n, name, content):
+    return [{"role": "assistant", "tool_calls": [{"id": f"x{n}", "type": "function", "function": {
+                "name": name, "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": f"x{n}", "name": name, "content": content}]
+
+
+def test_short_results_stay_and_commands_are_not_suggested_again():
+    messages = HEAD + result(1, "edit_file", "Edited a.py") + result(2, "run_command", "y" * 9000) + exchange(3, 6000)
+    sent = fit(messages, 3000)
+    check_valid(sent)
+    assert sent[3]["content"] == "Edited a.py"
+    assert "again" not in sent[5]["content"] and len(sent[5]["content"]) < 100
+
+
+def writes(n, size):
+    arguments = json.dumps({"name": "big.py", "content": "z" * size})
+    return [{"role": "assistant", "tool_calls": [{"id": f"w{n}", "type": "function", "function": {
+                "name": "write_file", "arguments": arguments}}]},
+            {"role": "tool", "tool_call_id": f"w{n}", "name": "write_file", "content": "Error: " + "why " * 60}]
+
+
+@pytest.mark.parametrize("messages", [HEAD + writes(1, 40_000), HEAD + writes(1, 40_000) + exchange(2, 3000)])
+def test_large_writes_are_shortened_and_results_stay_readable(messages):
+    before = copy.deepcopy(messages)
+    sent = fit(messages, 4000)
+    check_valid(sent)
+    assert tokens(sent) <= 4000 and messages == before
+    assert json.loads(sent[2]["tool_calls"][0]["function"]["arguments"])["name"] == "big.py"
+    assert sent[3]["content"] == messages[3]["content"]

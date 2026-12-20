@@ -43,12 +43,41 @@ def _git(copy: Path, *args, worktree: Path | None = None, stdin=None, env=None, 
     return _run(command, worktree, stdin, env, ok)
 
 
+def _remove_inner_git(copy: Path) -> None:
+    """Delete every .git below the copy's own. Git obeys the settings of a project inside a project,
+    and those settings can run commands."""
+    for folder, folders, names in os.walk(copy):
+        for name in [n for n in (*folders, *names) if n.casefold() == ".git"]:
+            path = Path(folder) / name
+            if folder == str(copy) and name == ".git":
+                folders.remove(name)
+            elif path.is_symlink() or not path.is_dir():
+                path.unlink()
+            else:
+                folders.remove(name)
+                shutil.rmtree(path, onexc=_force_delete)
+
+
 def _snapshot(copy: Path, worktree: Path, parent: str) -> str:
     """Commit what is in worktree on top of parent, using a throwaway index so no branch moves."""
+    inner = []
+    if worktree == copy:
+        _remove_inner_git(copy)
+        # A running command could put one back at once, and git looks inside the projects its index lists.
+        # So they are left out while git reads the files.
+        entries = _git(copy, "ls-tree", "-r", "-z", parent).split(b"\0")
+        inner = [entry for entry in entries if entry.startswith(b"160000 ")]
     with tempfile.TemporaryDirectory() as temp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
         _git(copy, "read-tree", parent, worktree=worktree, env=env)
+        if inner:
+            names = [entry.partition(b"\t")[2] for entry in inner]
+            _git(copy, "update-index", "--force-remove", "-z", "--stdin", worktree=worktree, env=env,
+                 stdin=b"\0".join(names) + b"\0")
         _git(copy, "add", "-A", worktree=worktree, env=env)
+        if inner:
+            _git(copy, "update-index", "--replace", "-z", "--index-info", worktree=worktree, env=env,
+                 stdin=b"\0".join(inner) + b"\0")
         tree = _git(copy, "write-tree", worktree=worktree, env=env).decode().strip()
         return _git(copy, "commit-tree", tree, "-p", parent, "-m", "snapshot").decode().strip()
 
@@ -127,6 +156,7 @@ def restore(copies: Path, copy_id: str, commit: str) -> None:
     copy, _ = _open(copies, copy_id)
     for lock in (copy / ".git").rglob("*.lock"):
         lock.unlink()  # left by a worker that died while git was writing; only one worker uses a copy
+    _remove_inner_git(copy)
     _git(copy, "reset", "-q", "--hard", commit)
     _git(copy, "clean", "-ffdq")
 
@@ -148,7 +178,9 @@ def _links_out(copy: Path, tree: str, names: list[str]) -> list[str]:
         target = _git(copy, "cat-file", "blob", details.split()[2].decode()).decode("utf-8", errors="replace")
         target = target.replace("\\", "/")
         joined = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), target))
-        if re.match(r"/|[A-Za-z]:", target) or joined.split("/")[0] == "..":
+        # going back up out of a named folder could pass through another shortcut, so its end is unknown
+        unclear = re.search(r"(^|/)(?!\.{1,2}/)[^/]+/(.*/)?\.\.(/|$)", target)
+        if re.match(r"/|[A-Za-z]:", target) or unclear or joined.split("/")[0] == "..":
             found.append(name.decode())
     return found
 
