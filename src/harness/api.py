@@ -98,7 +98,7 @@ def check_coder_task(task_id: int):
         "status": status,
         "outcome": coder_task["outcome"],
         "reason": reason,
-        "summary": answers[-1] if answers else None,
+        "summary": answers[-1] if answers and status in ("done", "failed") else None,
         "tests": {"before": coder_task["before"], "after": coder_task["after"]},
         "steps": steps,
     }

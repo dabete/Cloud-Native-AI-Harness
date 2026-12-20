@@ -113,6 +113,10 @@ def test_coder_task_shows_its_result(api, client, monkeypatch):
         "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "outcome": "finished", "reason": None,
         "summary": "I fixed it.", "tests": {"before": {"status": "failed"}, "after": {"status": "passed"}},
         "steps": steps}
+    # an answer that is still being checked is not a summary yet
+    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "running", None))
+    assert client.get("/coder-tasks/7").json()["summary"] is None
+    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps[:2])
     assert client.get("/coder-tasks/7").json()["summary"] is None
 
