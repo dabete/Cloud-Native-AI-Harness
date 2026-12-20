@@ -3,6 +3,7 @@
 Everything is plain git commands on ordinary folders. Nothing is written to the real project's .git.
 """
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -80,6 +81,7 @@ def make_copy(project: Path, copies: Path, source: str) -> str:
     copy = copies / copy_id
     try:
         _run(["git", "clone", "-q", "--no-hardlinks", "--no-checkout", str(project), str(copy)], copies)
+        _git(copy, "remote", "remove", "origin")  # the Coder has no use for the real project's address
         for key, value in [("core.autocrlf", "false"), ("core.fileMode", "false"), ("user.name", "harness"),
                            ("user.email", "harness@localhost"), ("harness.source", source)]:
             _git(copy, "config", key, value)
@@ -105,6 +107,50 @@ def show_changes(copies: Path, copy_id: str) -> str:
     copy, base = _open(copies, copy_id)
     now = _snapshot(copy, copy, base)
     return _git(copy, "diff", "--no-color", base, now).decode("utf-8", errors="replace")
+
+
+def base(copies: Path, copy_id: str) -> str:
+    """Save point 0: the copy as it was made."""
+    return _open(copies, copy_id)[1]
+
+
+def save_point(copies: Path, copy_id: str, parent: str) -> str:
+    """Commit the copy's files on top of `parent`; `parent` itself if nothing changed."""
+    copy, _ = _open(copies, copy_id)
+    saved = _snapshot(copy, copy, parent)
+    same = _git(copy, "rev-parse", f"{saved}^{{tree}}") == _git(copy, "rev-parse", f"{parent}^{{tree}}")
+    return parent if same else saved
+
+
+def restore(copies: Path, copy_id: str, commit: str) -> None:
+    """Put the copy's files back as they were at a save point. Files git ignores stay as they are."""
+    copy, _ = _open(copies, copy_id)
+    for lock in (copy / ".git").rglob("*.lock"):
+        lock.unlink()  # left by a worker that died while git was writing; only one worker uses a copy
+    _git(copy, "reset", "-q", "--hard", commit)
+    _git(copy, "clean", "-ffdq")
+
+
+def project_files(copies: Path, copy_id: str) -> list[str]:
+    """The copy's files, without those git ignores."""
+    copy, _ = _open(copies, copy_id)
+    names = _names(copy, "ls-files", "-co", "--exclude-standard", "-z")
+    return sorted({name for name in names if os.path.lexists(copy / name)})
+
+
+def _links_out(copy: Path, tree: str, names: list[str]) -> list[str]:
+    """Which of these names are shortcuts (symlinks) to something outside the project."""
+    found = []
+    for entry in _git(copy, "ls-tree", "-r", "-z", tree).split(b"\0"):
+        details, _, name = entry.partition(b"\t")
+        if not details.startswith(b"120000 ") or name.decode() not in names:
+            continue
+        target = _git(copy, "cat-file", "blob", details.split()[2].decode()).decode("utf-8", errors="replace")
+        target = target.replace("\\", "/")
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(name.decode()), target))
+        if re.match(r"/|[A-Za-z]:", target) or joined.split("/")[0] == "..":
+            found.append(name.decode())
+    return found
 
 
 def _setting(copy: Path, key: str) -> str:
@@ -169,6 +215,10 @@ def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]
 
         patch = _git(copy, "diff", "--binary", "--no-renames", user, tree)
         changed = _names(copy, "diff", "--name-only", "-z", "--no-renames", user, tree)
+        outside = _links_out(copy, tree, changed)
+        if outside:
+            raise CopyError("These changes add a shortcut that points outside the project, so nothing was applied: "
+                            + ", ".join(outside))
         if patch:
             try:  # this check writes nothing, so undoing is not needed and could delete an ignored file
                 _git(copy, "apply", "--check", "--whitespace=nowarn", "-", worktree=project, stdin=patch)

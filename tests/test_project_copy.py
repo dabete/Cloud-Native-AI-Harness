@@ -3,7 +3,8 @@ import subprocess
 import pytest
 
 import harness.project_copy as project_copy
-from harness.project_copy import Clash, CopyError, UnknownCopy, approve, make_copy, show_changes
+from harness.project_copy import (Clash, CopyError, UnknownCopy, _links_out, approve, base, make_copy,
+                                  project_files, restore, save_point, show_changes)
 
 
 def git(folder, *args):
@@ -231,3 +232,69 @@ def test_a_copy_only_goes_back_where_it_came_from(project, copies):
 def test_approving_without_changes_is_refused(project, copies):
     with pytest.raises(CopyError, match="No changes"):
         approve(project, copies, make_copy(project, copies, "here"), "here")
+
+
+def test_restore_puts_every_file_back(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    (copy / "app.py").write_bytes(lines(l1="first edit"))
+    (copy / "added.py").write_bytes(b"added\r\n")
+    saved = save_point(copies, copy_id, base(copies, copy_id))
+    expected = files(copy)
+    (copy / "app.py").unlink()
+    (copy / "untouched.py").write_bytes(b"changed")
+    (copy / "folder").mkdir()
+    (copy / "folder/leftover.py").write_bytes(b"x")
+    git(copy / "folder", "init", "-q")  # git normally refuses to delete a project inside a project
+    (copy / ".git/index.lock").touch()  # left when a worker dies while git is writing
+    restore(copies, copy_id, saved)
+    assert files(copy) == expected and not (copy / "folder").exists()
+
+
+def test_save_point_without_changes_is_the_same_one(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    start = base(copies, copy_id)
+    assert save_point(copies, copy_id, start) == start
+
+
+def test_save_points_do_not_change_what_is_shown_or_approved(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(lines(l10="uncommitted", l1="edit"))
+    restore(copies, copy_id, save_point(copies, copy_id, base(copies, copy_id)))
+    assert "+edit" in show_changes(copies, copy_id)
+    assert approve(project, copies, copy_id, "here") == ["app.py"]
+
+
+def test_project_files_leaves_out_ignored_and_deleted(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "secret.txt").write_bytes(b"ignored")
+    (copies / copy_id / "app.py").unlink()
+    assert project_files(copies, copy_id) == [".gitignore", "new file é.py", "untouched.py"]
+
+
+def test_copy_does_not_name_the_real_project_as_origin(project, copies):
+    assert git(copies / make_copy(project, copies, "here"), "remote") == b""
+
+
+@pytest.mark.parametrize("target, refused", [
+    ("app.py", False), ("../app.py", False), ("../../outside", True), ("/etc/passwd", True), ("C:/Windows", True),
+])
+def test_shortcuts_out_of_the_project_are_found(project, copies, target, refused):
+    copy = copies / make_copy(project, copies, "here")
+    blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=copy, input=target.encode(),
+                          capture_output=True, check=True).stdout.decode().strip()
+    folder = subprocess.run(["git", "mktree"], cwd=copy, input=f"120000 blob {blob}\tlink\n".encode(),
+                            capture_output=True, check=True).stdout.decode().strip()
+    tree = subprocess.run(["git", "mktree"], cwd=copy, input=f"040000 tree {folder}\tsub\n".encode(),
+                          capture_output=True, check=True).stdout.decode().strip()
+    assert _links_out(copy, tree, ["sub/link"]) == (["sub/link"] if refused else [])
+
+
+def test_approval_with_a_shortcut_out_is_refused(project, copies, monkeypatch):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "app.py").write_bytes(lines(l10="uncommitted", l1="edit"))
+    monkeypatch.setattr(project_copy, "_links_out", lambda copy, tree, names: names)
+    before = files(project)
+    with pytest.raises(CopyError, match="shortcut.*app.py"):
+        approve(project, copies, copy_id, "here")
+    assert files(project) == before
