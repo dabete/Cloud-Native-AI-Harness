@@ -24,7 +24,7 @@ To test, the user edits a file in the copy through Docker Desktop, playing the C
 - Actions live on the `/docs` page.
 - Copies live in Docker's own storage.
 - Only the API service can reach the real project.
-- The user points the app at one project folder, as with Claude Code, and it works only there.
+- The user points the app at one project folder, and it works only there.
 
 ## Approaches to approving
 
