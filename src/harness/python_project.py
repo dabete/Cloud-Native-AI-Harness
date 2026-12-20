@@ -11,6 +11,9 @@ import tomllib
 from pathlib import Path
 
 TEST_EXTRAS = ("dev", "test", "tests")
+# [tool.uv] settings that change which packages are installed; a uv.lock already includes their effect
+NEED_LOCK = ("sources", "index", "index-url", "extra-index-url", "find-links",
+             "constraint-dependencies", "override-dependencies")
 # a package name, then the end or the start of a version, extras, marker or address
 REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?=$|[\[ <>=!~;@])")
 
@@ -25,8 +28,17 @@ def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
+def _python_option(copy: Path) -> str:
+    """The version in .python-version, as a uv option."""
+    version = (_read(copy / ".python-version") or b"").decode("utf-8", errors="replace").strip()
+    if version and not re.fullmatch(r"\d+(\.\d+){0,2}", version):
+        raise SandboxError(f".python-version must hold a plain version such as 3.13, not: {version}")
+    return f" --python {version}" if version else ""
+
+
 def clean_package_list(copy: Path) -> tuple[dict[str, str], list[str]]:
     """The files to write (name -> text), and the uv commands that install from them."""
+    python = _python_option(copy)
     text = _read(copy / "pyproject.toml")
     if text is not None:
         try:
@@ -34,13 +46,13 @@ def clean_package_list(copy: Path) -> tuple[dict[str, str], list[str]]:
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
             raise SandboxError(f"pyproject.toml could not be read: {error}") from None
         if "project" in pyproject:
-            return _from_pyproject(pyproject, _read(copy / "uv.lock"))
+            return _from_pyproject(pyproject, _read(copy / "uv.lock"), python)
     requirements = {path.name: _read(path) for path in sorted(copy.glob("requirements*.txt"))}
     requirements = {name: text for name, text in requirements.items() if text is not None}
     if not requirements:
         raise SandboxError("This project does not list its packages in pyproject.toml or requirements.txt, "
                            "so it cannot be set up.")
-    return _from_requirements(requirements)
+    return _from_requirements(requirements, python)
 
 
 def _names(value, where: str) -> list[str]:
@@ -68,15 +80,16 @@ def _group(groups: dict, name: str, inside: tuple = ()) -> list[str]:
     return found
 
 
-def _from_pyproject(pyproject: dict, lock: bytes | None) -> tuple[dict[str, str], list[str]]:
+def _from_pyproject(pyproject: dict, lock: bytes | None, python: str) -> tuple[dict[str, str], list[str]]:
     project = _table(pyproject["project"], "[project]")
     if {"dependencies", "optional-dependencies"} & set(project.get("dynamic", [])):
         raise SandboxError("This project works out its packages by running its own build code, "
                            "which is not supported.")
     uv = _table(_table(pyproject.get("tool", {}), "[tool]").get("uv", {}), "[tool.uv]")
-    if lock is None and (uv.get("sources") or uv.get("index")):
-        raise SandboxError("This project takes packages from special places ([tool.uv] sources or index), "
-                           "so it needs a uv.lock file. Run 'uv lock' and commit the result.")
+    special = [name for name in NEED_LOCK if uv.get(name)]
+    if lock is None and special:
+        raise SandboxError(f"This project has special package settings ([tool.uv] {', '.join(special)}), "
+                           "so it needs a uv.lock file. Run 'uv lock' to make one.")
 
     extras = _table(project.get("optional-dependencies", {}), "optional-dependencies")
     lines = ["[project]", f"name = {json.dumps(str(project.get('name', 'project')))}", 'version = "0"']
@@ -87,11 +100,13 @@ def _from_pyproject(pyproject: dict, lock: bytes | None) -> tuple[dict[str, str]
         lines.append("[project.optional-dependencies]")
         lines += [f"{json.dumps(name)} = {json.dumps(_names(value, name))}" for name, value in extras.items()]
     groups = _table(pyproject.get("dependency-groups", {}), "[dependency-groups]")
-    if "dev" in groups:
-        lines += ["[dependency-groups]", f"dev = {json.dumps(_group(groups, 'dev'))}"]
+    dev = _group(groups, "dev") if "dev" in groups else []
+    dev += _names(uv.get("dev-dependencies", []), "dev-dependencies")  # the older way to write the dev group
+    if dev:
+        lines += ["[dependency-groups]", f"dev = {json.dumps(dev)}"]
 
     files = {"pyproject.toml": "\n".join(lines) + "\n"}
-    command = "uv sync --no-config --no-build --no-install-project"
+    command = "uv sync --no-config --no-build --no-install-project" + python
     if lock is not None:
         files["uv.lock"] = lock.decode("utf-8", errors="replace")
         command += " --frozen"
@@ -107,7 +122,7 @@ def _decode(name: str, text: bytes) -> str:
         raise SandboxError(f"{name} could not be read as text.") from None
 
 
-def _from_requirements(requirements: dict[str, bytes]) -> tuple[dict[str, str], list[str]]:
+def _from_requirements(requirements: dict[str, bytes], python: str) -> tuple[dict[str, str], list[str]]:
     kept = []
     for name, text in requirements.items():
         joined = re.sub(r"\\\r?\n", " ", _decode(name, text))
@@ -122,4 +137,4 @@ def _from_requirements(requirements: dict[str, bytes]) -> tuple[dict[str, str], 
                                    f"so nothing was installed: {original.strip()}")
             kept.append(line)
     return ({"requirements.txt": "\n".join(kept) + "\n"},
-            ["uv venv --no-config /env/venv", "uv pip install --no-config --no-build -r requirements.txt"])
+            [f"uv venv --no-config{python} /env/venv", "uv pip install --no-config --no-build -r requirements.txt"])

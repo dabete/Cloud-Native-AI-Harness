@@ -2,6 +2,7 @@
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import TypedDict
 
@@ -64,11 +65,19 @@ def _remove(container) -> None:
         container.remove(force=True)
     except docker.errors.NotFound:
         pass
+    except docker.errors.APIError as error:
+        if error.status_code != 409:  # 409: something else is already removing it
+            raise
 
 
 def _remove_old(client, copy_id: str) -> None:
+    name = f"sandbox-{copy_id}"
+    _current.pop(name, None)  # first, so the old command's caller is told it was replaced
     try:
-        _remove(client.containers.get(f"sandbox-{copy_id}"))
+        _remove(client.containers.get(name))
+        for _ in range(100):  # its name is free only once it is fully gone
+            client.containers.get(name)
+            time.sleep(0.1)
     except docker.errors.NotFound:
         pass
 
@@ -137,6 +146,7 @@ def set_up(copy_id: str) -> Result:
         files, commands = clean_package_list(COPIES / copy_id)
         env = ENVS / copy_id
         if env.exists():
+            (env / "ready").unlink(missing_ok=True)  # first, in case deleting the rest is interrupted
             shutil.rmtree(env)
         (env / "list").mkdir(parents=True)
         for name, text in files.items():

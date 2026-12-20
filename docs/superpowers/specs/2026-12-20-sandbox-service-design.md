@@ -37,7 +37,7 @@ On the `/docs` page:
 - For `pyproject.toml`, also installs the `dev` group and extras named `dev`, `test` or `tests`.
 - Never sees the code, or the project's own files as they are. The service writes a clean list holding only names, versions and the Python version, because settings in the original files can switch off the next rule. Anything else in `requirements.txt` is refused, naming the line. `uv.lock` is passed on as it is, which is safe. Files that are shortcuts (symlinks) are refused.
 - Installs only ready-built packages (wheels), so no package's own code runs while the internet is on. See "Learned" for why this matters.
-- Downloads the Python version the project asks for, if the image has a different one.
+- Downloads the Python version the project asks for, including in `.python-version`, if the image has a different one.
 - Keeps the packages in a new `envs` Docker volume, one folder per copy, marked ready only at the end. A setup that fails or crashes is simply run again. Running a command before setup gives a clear message.
 - Stops after 10 minutes.
 
@@ -57,7 +57,7 @@ On the `/docs` page:
 The Coder using any of this, allowing internet, asking for a new package, deleting old package folders, sharing downloads between copies, and languages other than Python.
 
 **Known limits**
-- A `pyproject.toml` that takes packages from special places (`[tool.uv]` sources or indexes) needs a `uv.lock`.
+- A `pyproject.toml` that takes packages from special places or limits their versions (`[tool.uv]` sources, indexes, constraints or overrides) needs a `uv.lock`.
 - Packages published only as source code, private packages, and packages from git or a local folder cannot be installed.
 - Dependencies worked out by a project's own build code (`dynamic` dependencies) are not supported.
 - Tests that need a database, a system program, a website, or the project itself installed (such as its own command-line program) will fail.
@@ -76,4 +76,6 @@ The Coder using any of this, allowing internet, asking for a new package, deleti
 - **A container with internet on can reach ports published on the computer's `127.0.0.1`**, through Docker Desktop, and can claim to be `localhost`. Package code running during setup could therefore have approved changes or opened the database. Wheels only prevents this.
 - **The project's own files could switch wheels only off**, with `--no-binary` or `-e` in `requirements.txt`, or `[tool.uv]` settings in `pyproject.toml`. Two of those ran test code. With a clean list, everything tried was refused, including through `uv.lock`.
 - A ready-built package can still run code when Python next starts. So setup installs everything in one step into an empty folder, and never starts that Python afterwards.
+- Docker's clock and Windows' clock can disagree: a command stopped after 303 seconds in Docker took 289 by Windows' clock.
+- While Docker removes a container, it answers other requests about it with a 409 error. Replacing a running command must expect that.
 - **For piece 6:** a command allowed to use the internet would have that same access. Close it before building the permission.

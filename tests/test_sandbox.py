@@ -8,6 +8,13 @@ from harness.python_project import SandboxError
 ID = "ab12cd34"
 
 
+def conflict():
+    """Docker's answer while a container is already being removed."""
+    response = requests.Response()
+    response.status_code = 409
+    return docker.errors.APIError("removal is already in progress", response=response)
+
+
 class FakeContainer:
     def __init__(self, exit_code=0, output=b"ok", error=None, oom=False):
         self.exit_code, self.output, self.error = exit_code, output, error
@@ -40,7 +47,7 @@ class FakeDocker:
         return self.next
 
     def get(self, name):
-        if name not in self.existing:
+        if name not in self.existing or self.existing[name].removed:
             raise docker.errors.NotFound("none")
         return self.existing[name]
 
@@ -180,3 +187,60 @@ def test_run_python_keeps_its_limits_and_messages(fake):
     assert sandbox.run_python("x") == "Error: exit 1\nbad"
     fake.next = FakeContainer(error=requests.exceptions.ReadTimeout())
     assert sandbox.run_python("x").startswith("Error: code timed out after 10 seconds")
+
+
+def test_replaced_command_says_so_while_docker_is_still_removing_it(ready):
+    """The new command removes the old container while the old caller is reading its result."""
+    old, new = FakeContainer(137), FakeContainer(output=b"new")
+    ready.next = ready.existing[f"sandbox-{ID}"] = old
+
+    def replaced_now(**options):
+        ready.next = new
+        assert sandbox.run_command(ID, "echo new")["output"] == "new"
+        raise conflict()
+
+    def already_going(force):
+        if old.removed:
+            raise conflict()
+        old.removed = True
+
+    old.logs, old.remove = replaced_now, already_going
+    with pytest.raises(SandboxError, match="newer command"):
+        sandbox.run_command(ID, "sleep 50")
+
+
+def test_old_command_is_told_before_the_new_one_has_started(ready):
+    """Between removing the old container and starting the new one, the old one no longer counts."""
+    old = FakeContainer()
+    ready.next = old
+    ready.existing[f"sandbox-{ID}"] = old
+
+    def logs(**options):
+        with sandbox._starting:
+            sandbox._remove_old(ready, ID)
+        raise conflict()
+
+    old.logs = logs
+    with pytest.raises(SandboxError, match="newer command"):
+        sandbox.run_command(ID, "sleep 50")
+
+
+def test_new_command_waits_for_a_container_already_being_removed(ready, monkeypatch):
+    old = ready.existing[f"sandbox-{ID}"] = FakeContainer()
+
+    def already_going(force):
+        raise conflict()
+
+    old.remove = already_going
+    monkeypatch.setattr(sandbox.time, "sleep", lambda seconds: setattr(old, "removed", True))
+    assert sandbox.run_command(ID, "pytest")["passed"]
+
+
+def test_interrupted_setup_is_not_left_ready(ready, monkeypatch):
+    def crash(path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sandbox.shutil, "rmtree", crash)
+    with pytest.raises(KeyboardInterrupt):
+        sandbox.set_up(ID)
+    assert not (sandbox.ENVS / ID / "ready").exists()

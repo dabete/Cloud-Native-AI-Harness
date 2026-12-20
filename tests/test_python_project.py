@@ -75,6 +75,9 @@ def test_other_requirement_lines_are_refused_by_name(tmp_path, line):
     ({"pyproject__toml": "[project"}, "pyproject.toml could not be read"),
     ({"pyproject__toml": '[project]\nname="a"\ndynamic=["dependencies"]'}, "build code"),
     ({"pyproject__toml": '[project]\nname="a"\n[tool.uv.sources]\nb={path="b"}'}, "uv.lock"),
+    ({"pyproject__toml": '[project]\nname="a"\n[tool.uv]\nconstraint-dependencies=["b<2"]'}, "uv.lock"),
+    ({"pyproject__toml": '[project]\nname="a"\n[tool.uv]\noverride-dependencies=["b<2"]'}, "uv.lock"),
+    ({"pyproject__toml": '[project]\nname="a"\n[tool.uv]\nindex-url="https://example.com"'}, "uv.lock"),
     ({"pyproject__toml": '[project]\nname="a"\n[[tool.uv.index]]\nurl="https://example.com"'}, "uv.lock"),
 ])
 def test_unusable_projects_are_refused(tmp_path, files, message):
@@ -91,4 +94,27 @@ def test_shortcuts_are_refused(tmp_path, monkeypatch, name):
     # Windows needs special rights to create a real one
     monkeypatch.setattr("pathlib.Path.is_symlink", lambda path: path.name == name)
     with pytest.raises(SandboxError, match="shortcut"):
+        clean_package_list(tmp_path)
+
+
+def test_older_uv_dev_packages_are_kept(tmp_path):
+    write(tmp_path, pyproject__toml='[project]\nname = "a"\n[tool.uv]\ndev-dependencies = ["pytest"]\n')
+    files, _ = clean_package_list(tmp_path)
+    assert tomllib.loads(files["pyproject.toml"])["dependency-groups"] == {"dev": ["pytest"]}
+
+
+@pytest.mark.parametrize("files, command", [
+    ({"pyproject__toml": '[project]\nname = "a"\n'}, f"{SYNC} --python 3.11"),
+    ({"requirements__txt": "six"}, "uv venv --no-config --python 3.11 /env/venv"),
+])
+def test_chosen_python_version_is_used(tmp_path, files, command):
+    write(tmp_path, **files)
+    (tmp_path / ".python-version").write_bytes(b"3.11\r\n")
+    assert clean_package_list(tmp_path)[1][0] == command
+
+
+def test_unusual_python_version_is_refused(tmp_path):
+    write(tmp_path, requirements__txt="six")
+    (tmp_path / ".python-version").write_text("/project/evil")
+    with pytest.raises(SandboxError, match="/project/evil"):
         clean_package_list(tmp_path)
