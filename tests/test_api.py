@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 import harness.database as database
 from harness.project_copy import Clash, CopyError, UnknownCopy
+from harness.python_project import SandboxError
 
 
 @pytest.fixture
@@ -49,3 +50,27 @@ def test_other_websites_are_refused(api, client, monkeypatch, headers, status):
     monkeypatch.setattr(api, "make_copy", lambda *args: copies_made.append(1) or "ab12cd34")
     assert client.post("/copies", headers=headers).status_code == status
     assert len(copies_made) == (status == 200)
+
+
+def test_setup_and_run_show_the_result(api, client, monkeypatch):
+    monkeypatch.setattr(api, "set_up", lambda copy_id: {"passed": True, "exit_code": 0, "output": "installed"})
+    monkeypatch.setattr(api, "run_command",
+                        lambda copy_id, command: {"passed": False, "exit_code": 1, "output": f"{command} failed"})
+    assert client.post("/copies/ab12cd34/setup").text == "Passed (exit code 0)\n\ninstalled"
+    assert client.post("/copies/ab12cd34/run", params={"command": "pytest"}).text == (
+        "Failed (exit code 1)\n\npytest failed")
+
+
+def test_command_stopped_for_time_has_no_exit_code(api, client, monkeypatch):
+    monkeypatch.setattr(api, "run_command",
+                        lambda copy_id, command: {"passed": False, "exit_code": None, "output": "slow"})
+    assert client.post("/copies/ab12cd34/run", params={"command": "x"}).text == "Failed\n\nslow"
+
+
+def test_sandbox_refusals_explain_themselves(api, client, monkeypatch):
+    def refuse(copy_id):
+        raise SandboxError("the reason")
+
+    monkeypatch.setattr(api, "set_up", refuse)
+    response = client.post("/copies/ab12cd34/setup")
+    assert (response.status_code, response.json()) == (400, {"detail": "the reason"})

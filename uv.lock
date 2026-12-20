@@ -424,6 +424,7 @@ source = { editable = "." }
 dependencies = [
     { name = "docker" },
     { name = "fastapi", extra = ["standard"] },
+    { name = "httpx" },
     { name = "openai" },
     { name = "psycopg", extra = ["binary"] },
 ]
@@ -437,6 +438,7 @@ dev = [
 requires-dist = [
     { name = "docker", specifier = ">=7.2.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.166.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "openai", specifier = ">=3.55.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
 ]

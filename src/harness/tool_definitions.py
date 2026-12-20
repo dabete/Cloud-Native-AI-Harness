@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from .tools import *
-from .sandbox import run_python as rp
+from .sandbox_client import run_python as rp
 
 WORKSPACE = Path("workspace").resolve()
 

@@ -1,0 +1,37 @@
+"""Ask the sandbox service to run things. The API and workers use this instead of Docker."""
+import os
+from typing import TYPE_CHECKING
+
+import httpx
+
+from .python_project import SandboxError
+
+if TYPE_CHECKING:
+    from .sandbox import Result
+
+_http = httpx.Client(base_url=os.environ.get("SANDBOX_URL", "http://sandbox:8000"))
+
+
+def _ask(path: str, minutes: int, **body):
+    # Longer than the service's own limits, leaving time for a first image download.
+    try:
+        response = _http.post(path, json=body, timeout=minutes * 60)
+    except httpx.TransportError:
+        raise SandboxError("Could not reach the sandbox service. Is it running?") from None
+    if response.status_code == 400:
+        raise SandboxError(response.json()["detail"])
+    if response.status_code != 200:
+        raise SandboxError("The sandbox service failed. Its log says why.")
+    return response.json()
+
+
+def set_up(copy_id: str) -> "Result":
+    return _ask("/setup", 15, copy_id=copy_id)
+
+
+def run_command(copy_id: str, command: str) -> "Result":
+    return _ask("/run", 6, copy_id=copy_id, command=command)
+
+
+def run_python(code: str) -> str:
+    return _ask("/python", 6, code=code)["output"]

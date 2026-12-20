@@ -1,0 +1,57 @@
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import harness.sandbox_client as sandbox_client
+import harness.sandbox_service as service
+import harness.tool_definitions as tool_definitions
+from harness.python_project import SandboxError
+
+# the test client warns about the time limits the real client sets
+pytestmark = pytest.mark.filterwarnings("ignore:You should not use the 'timeout'")
+
+RESULT = {"passed": True, "exit_code": 0, "output": "ok"}
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    cleaned = []
+    monkeypatch.setattr(service, "remove_leftovers", lambda: cleaned.append(1))
+    with TestClient(service.app, raise_server_exceptions=False) as client:
+        assert cleaned == [1]  # leftovers go when the service starts
+        monkeypatch.setattr(sandbox_client, "_http", client)
+        yield
+
+
+def test_requests_reach_the_sandbox(connected, monkeypatch):
+    monkeypatch.setattr(service, "set_up", lambda copy_id: {**RESULT, "output": copy_id})
+    monkeypatch.setattr(service, "run_command", lambda copy_id, command: {**RESULT, "output": f"{copy_id} {command}"})
+    monkeypatch.setattr(service, "run_python", lambda code: f"ran {code}")
+    assert sandbox_client.set_up("ab12cd34") == {**RESULT, "output": "ab12cd34"}
+    assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest"}
+    assert tool_definitions.run_python("1") == "ran 1"
+
+
+def test_refusals_come_back_as_they_are(connected, monkeypatch):
+    def refuse(copy_id):
+        raise SandboxError("the reason")
+
+    monkeypatch.setattr(service, "set_up", refuse)
+    with pytest.raises(SandboxError, match="^the reason$"):
+        sandbox_client.set_up("ab12cd34")
+
+
+def test_unexpected_failure_is_explained(connected, monkeypatch):
+    monkeypatch.setattr(service, "set_up", lambda copy_id: 1 / 0)
+    with pytest.raises(SandboxError, match="sandbox service failed"):
+        sandbox_client.set_up("ab12cd34")
+
+
+def test_service_down_does_not_end_the_task(monkeypatch):
+    def down(request):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(sandbox_client, "_http",
+                        httpx.Client(transport=httpx.MockTransport(down), base_url="http://sandbox"))
+    call = {"function": {"name": "run_python", "arguments": '{"code": "1"}'}}
+    assert tool_definitions.execute_tool_call(call).startswith("Error: Could not reach the sandbox service")
