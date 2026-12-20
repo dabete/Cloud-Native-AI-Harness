@@ -84,9 +84,30 @@ project's tests before it starts and again when it says it is done. Anything it 
 2 times. `GET /coder-tasks/{id}` shows its summary and the real test results. Nothing reaches your project
 until you approve.
 
-A task stops after 25 AI requests, 100,000 tokens or 30 minutes, and keeps its work. Every change is a save
-point (a git commit in the copy), stored with the step that made it. If a worker dies, another one puts the
-files back to the last save point and carries on.
+Every change is a save point (a git commit in the copy), stored with the step that made it. If a worker
+dies, another one puts the files back to the last save point and carries on.
+
+Each task shows one state, and `GET /coder-tasks` lists those that need you first:
+
+| State | What you can do (`POST /coder-tasks/{id}/...`) |
+|---|---|
+| Working | `stop`: it finishes the tool it is running, then waits |
+| Needs you | It asked a question, wants packages, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `continue`, `approve` (paused only), `discard` |
+| Ready to review | `approve`, `write` (to ask for changes), `discard`. See the changes at `GET /coder-tasks/{id}/changes` |
+| Failed | `write`, `continue`, `discard` |
+| Approved, Discarded | Nothing; the conversation stays |
+
+- A task pauses after 25 AI requests, 100,000 tokens or 30 minutes. Writing to it, or `continue`, gives it a
+  new budget; answering its question does not. Waiting for you uses no tokens and survives restarts.
+- A message can be up to 4,000 characters. Everything you write to one task is always sent to the AI, so a
+  task holds about 2/5 of `AI_MESSAGE_TOKENS` of your writing (about 7,000 characters on Groq's free tier).
+  A short answer to a question, up to 300 characters, is always accepted.
+- New packages need your permission. You see what the list really adds, not the Coder's description. If the
+  project has a `uv.lock`, run `uv lock` after approving.
+- If you changed the same lines yourself, approving applies nothing. Your files become the copy's starting
+  point, the Coder fits its changes around yours, and the task comes back to you to approve again.
+- `discard` deletes the copy and its packages.
+
 
 ### Copies by hand
 
