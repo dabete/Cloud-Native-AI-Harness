@@ -68,6 +68,12 @@ class Budget:
             )
         return (constraints_violated, issues)
 
+    def restore(self, llm_calls, tokens, seconds):
+        """Carry on from what was used before a crash."""
+        self.llm_calls = llm_calls
+        self.tokens = tokens
+        self.start_time = time.monotonic() - seconds
+
     def reset(self):
         self.start_time = time.monotonic()
         self.tokens = 0

@@ -9,14 +9,58 @@ from .logger import Logger
 from .model_client import client_from_env
 
 
-def heartbeat_loop(task_id, stop):
+MAX_PICKUPS = 5
+
+
+def heartbeat_loop(task_id, pickup, stop):
     while not stop.wait(5):
-        heartbeat(task_id)
+        heartbeat(task_id, pickup)
+
+
+def run_claimed(task, client, budget, logger, durable):
+    (task_id, prompt, pickup) = task
+    print(f"Running task {task_id}")
+
+    # heartbeat on a separate thread
+    stop = threading.Event()
+    thread = threading.Thread(target=heartbeat_loop, args=(task_id, pickup, stop))
+    thread.start()
+
+    try:
+        if pickup > MAX_PICKUPS:
+            raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
+        # a new task has no saved steps, so this is a fresh start; a reaped task carries on
+        if not durable:
+            delete_steps(task_id)
+        (saved, last_step_number, models_last_reply) = resume(task_id)
+        messages = [{"role": "user", "content": prompt}] + saved
+        run_task(
+            messages,
+            client,
+            budget,
+            logger,
+            task_id,
+            start_step=last_step_number,
+            pending_reply=models_last_reply,
+            pickup=pickup,
+        )
+        update_task_status(task_id, "done", pickup)
+    except LostTask as e:
+        print(e)
+    except Exception as e:
+        print(f"Task {task_id} failed: {e}")
+        try:
+            update_task_status(task_id, "failed", pickup, reason=str(e))
+        except LostTask as lost:
+            print(lost)
+    finally:
+        stop.set()
+        thread.join()
 
 
 def main():
     # setup
-    # sized for Groq's free tier: 8000 tokens/min shared by all workers, 1000 requests/day
+    # sized for Groq's free tier: 8000 tokens/min shared by all workers
     config = Config(max_llm_calls=15, max_tool_calls=10, max_seconds=300.0, max_tokens=20000)
     # DURABLE=0 throws away saved progress when a task is picked up again;
     # it only exists so the crash benchmark can compare against a harness without durable execution
@@ -37,36 +81,7 @@ def main():
             time.sleep(1)
             continue
 
-        (task_id, prompt) = task
-        print(f"Running task {task_id}")
-        # a new task has no saved steps, so this is a fresh start; a reaped task carries on
-        if not durable:
-            delete_steps(task_id)
-        (saved, last_step_number, models_last_reply) = resume(task_id)
-        messages = [{"role": "user", "content": prompt}] + saved
-
-        # heartbeat on a separate thread
-        stop = threading.Event()
-        thread = threading.Thread(target=heartbeat_loop, args=(task_id, stop))
-        thread.start()
-
-        try:
-            run_task(
-                messages,
-                client,
-                budget,
-                logger,
-                task_id,
-                start_step=last_step_number,
-                pending_reply=models_last_reply,
-            )
-            update_task_status(task_id, "done")
-        except Exception as e:
-            print(f"Task {task_id} failed: {e}")
-            update_task_status(task_id, "failed")
-        finally:
-            stop.set()
-            thread.join()
+        run_claimed(task, client, budget, logger, durable)
 
 
 if __name__ == "__main__":

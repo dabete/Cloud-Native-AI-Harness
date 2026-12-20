@@ -19,6 +19,26 @@ def check_budget_violated(budget, include_tool_calls=True):
     return (constraints_violated, issues)
 
 
+class BasicTools:
+    """What the loop asks of a set of tools. The Coder has its own."""
+
+    schemas = tools
+
+    def messages_to_send(self, messages: list[dict]) -> list[dict]:
+        return messages
+
+    def execute(self, tool_call: dict) -> str:
+        return str(execute_tool_call(tool_call))
+
+    def save_point(self) -> str | None:
+        """Called after each tool, before its step is saved. The ID is saved with the step."""
+        return None
+
+    def review(self, messages: list[dict]) -> str | None:
+        """The model gave its answer. None accepts it; text goes back to the model as a user message."""
+        return None
+
+
 def run_task(
     messages,
     client: ModelClient,
@@ -27,30 +47,49 @@ def run_task(
     task_id,
     start_step=0,
     pending_reply: dict | None = None,
+    toolset: BasicTools | None = None,
+    pickup: int | None = None,
+    spent: tuple[int, int, float] = (0, 0, 0.0),
 ):
     """Run the agent loop until the model answers or the budget stops it. Returns the last reply."""
+    toolset = toolset or BasicTools()
     budget.reset()
+    budget.restore(*spent)
     logger.start_run()
+
+    def save(kind, content, tokens=None, save_point=None):
+        nonlocal step_number
+        step_number += 1
+        add_step(
+            task_id=task_id,
+            step_number=step_number,
+            kind=kind,
+            content=content,
+            tokens=tokens,
+            pickup=pickup,
+            save_point=save_point,
+            seconds=budget.return_elapsed_time(),
+        )
 
     # inner loop makes tool calls
     reply = None
     step_number = start_step
     while True:
-        # tool limit skipped here so the model can still answer from the tool results it already has
-        (constraints_violated, issues) = check_budget_violated(
-            budget, include_tool_calls=False
-        )
-        if constraints_violated:
-            logger.log(LogKind.STOP, budget, reason=issues)
-            break
-
         if pending_reply is not None:
             # resumed: finish the model's last request before asking it anything new
             reply = pending_reply
             pending_reply = None
         else:
+            # tool limit skipped here so the model can still answer from the tool results it already has
+            (constraints_violated, issues) = check_budget_violated(
+                budget, include_tool_calls=False
+            )
+            if constraints_violated:
+                logger.log(LogKind.STOP, budget, reason=issues)
+                break
+
             budget.increment_llm_calls()
-            response = client.ask(messages, tools)
+            response = client.ask(toolset.messages_to_send(messages), toolset.schemas)
             reply = response.message
             budget.update_tokens(response.tokens)
             logger.log(
@@ -59,17 +98,15 @@ def run_task(
                 tokens=response.tokens,
                 finish_reason=response.finish_reason,
             )
-            step_number += 1
-            add_step(
-                task_id=task_id,
-                step_number=step_number,
-                kind="model_reply",
-                content=reply,
-                tokens=response.tokens,
-            )
+            save("model_reply", reply, tokens=response.tokens)
             messages.append(reply)
 
         if not reply.get("tool_calls"):
+            feedback = toolset.review(messages)
+            if feedback is not None:
+                messages.append({"role": "user", "content": feedback})
+                save("test_feedback", messages[-1])
+                continue
             logger.log(LogKind.STOP, budget, reason="done")
             break
 
@@ -78,11 +115,13 @@ def run_task(
         for tool_call in reply["tool_calls"]:
             if fetch_saved_result(task_id, tool_call["id"]) is not None:
                 continue  # already ran before a crash, and resume put it back in messages
+            save_point = None
             if constraints_violated:
                 content = "Not run: budget exceeded"
             else:
                 budget.increment_tool_calls()
-                content = str(execute_tool_call(tool_call))
+                content = toolset.execute(tool_call)
+                save_point = toolset.save_point()
             logger.log(
                 LogKind.TOOL_CALL,
                 budget,
@@ -100,14 +139,7 @@ def run_task(
                     "content": content,
                 }
             )
-            step_number += 1
-            add_step(
-                task_id=task_id,
-                step_number=step_number,
-                kind="tool_result",
-                content=messages[-1],  # whole message so resume can rebuild it
-                tokens=None,
-            )
+            save("tool_result", messages[-1], save_point=save_point)  # whole message so resume can rebuild it
 
         if constraints_violated:
             logger.log(LogKind.STOP, budget, reason=issues)
@@ -122,6 +154,8 @@ def resume(task_id):
     saved = build_steps_from_task(task_id=task_id)
     models_last_reply = None
     for i in range(len(saved) - 1, -1, -1):
+        if saved[i]["role"] == "user":
+            break  # the last answer was sent back, so the model must be asked again
         if saved[i]["role"] == "assistant":
             models_last_reply = saved[i]
             break

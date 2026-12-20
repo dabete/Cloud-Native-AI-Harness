@@ -10,6 +10,19 @@ DB_URL = os.environ.get(
 )
 
 
+class LostTask(Exception):
+    """Another worker has picked up this task, so this one must stop."""
+
+
+def _check_still_ours(cur, task_id, pickup):
+    """Without a pickup number there is nothing to check. Locks the task until the transaction ends."""
+    if pickup is None:
+        return
+    cur.execute("SELECT pickups, status FROM tasks WHERE id = %s FOR UPDATE", (task_id,))
+    if cur.fetchone() != (pickup, "running"):
+        raise LostTask(f"Task {task_id} was picked up by another worker")
+
+
 def create_tables():
 
     with psycopg.connect(DB_URL) as conn:
@@ -30,6 +43,12 @@ def create_tables():
             """)
 
             cur.execute("""
+                ALTER TABLE tasks
+                    ADD COLUMN IF NOT EXISTS pickups integer NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS reason text
+            """)
+
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS steps (
                     task_id integer NOT NULL REFERENCES tasks(id),
                     step_number integer NOT NULL,
@@ -38,6 +57,13 @@ def create_tables():
                     tokens integer,
                     PRIMARY KEY (task_id, step_number)
             )""")
+
+            # beside the message, never inside it: content is sent back to the model as it is
+            cur.execute("""
+                ALTER TABLE steps
+                    ADD COLUMN IF NOT EXISTS save_point text,
+                    ADD COLUMN IF NOT EXISTS seconds real
+            """)
 
 
 # is connecting to the database each time the most efficient solution out there?
@@ -60,7 +86,7 @@ def claim_task():
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                UPDATE tasks SET status = 'running', locked_at = now()
+                UPDATE tasks SET status = 'running', locked_at = now(), pickups = pickups + 1
                 WHERE id = (
                     SELECT id FROM tasks
                     WHERE status = 'pending'
@@ -68,23 +94,24 @@ def claim_task():
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                 )
-                RETURNING id, prompt
+                RETURNING id, prompt, pickups
             """)
 
             return cur.fetchone()
 
 
-def add_step(task_id, step_number, kind, content, tokens):
+def add_step(task_id, step_number, kind, content, tokens, pickup=None, save_point=None, seconds=None):
 
     with psycopg.connect(DB_URL) as conn:
         # open a cursor to perform database operations
         with conn.cursor() as cur:
+            _check_still_ours(cur, task_id, pickup)
             cur.execute(
                 """
-                INSERT INTO steps (task_id, step_number, kind, content, tokens) 
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO steps (task_id, step_number, kind, content, tokens, save_point, seconds)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
-                (task_id, step_number, kind, Jsonb(content), tokens),
+                (task_id, step_number, kind, Jsonb(content), tokens, save_point, seconds),
             )
 
 
@@ -110,13 +137,39 @@ def retrieve_last_task():
             return cur.fetchone()
 
 
-def update_task_status(task_id, status):
+def update_task_status(task_id, status, pickup=None, reason=None):
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
+            _check_still_ours(cur, task_id, pickup)
             cur.execute(
-                "UPDATE tasks SET status = %s WHERE id = %s",
-                (status, task_id),
+                "UPDATE tasks SET status = %s, reason = %s WHERE id = %s",
+                (status, reason, task_id),
             )
+
+
+def spent(task_id):
+    """What the saved steps used: AI requests, tokens and seconds of work."""
+    with psycopg.connect(DB_URL) as conn:
+        return conn.execute(
+            """
+            SELECT count(*) FILTER (WHERE kind = 'model_reply'),
+                   coalesce(sum(tokens), 0), coalesce(max(seconds), 0)
+            FROM steps WHERE task_id = %s
+        """,
+            (task_id,),
+        ).fetchone()
+
+
+def last_save_point(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        row = conn.execute(
+            """
+            SELECT save_point FROM steps WHERE task_id = %s AND save_point IS NOT NULL
+            ORDER BY step_number DESC LIMIT 1
+        """,
+            (task_id,),
+        ).fetchone()
+        return row and row[0]
 
 
 def build_steps_from_task(task_id):
@@ -144,12 +197,12 @@ def fetch_saved_result(task_id, tool_id):
             return cur.fetchone()
 
 
-def heartbeat(task_id):
+def heartbeat(task_id, pickup):
     with psycopg.connect(DB_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE tasks SET locked_at = now() WHERE id = %s",
-                (task_id,),
+                "UPDATE tasks SET locked_at = now() WHERE id = %s AND pickups = %s",
+                (task_id, pickup),
             )
 
 

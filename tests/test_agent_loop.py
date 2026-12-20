@@ -5,10 +5,12 @@ import json
 import pytest
 
 import harness.conversation as conversation
+import harness.worker as worker
 
 from harness.budget_enforcement import Budget
 from harness.config import Config
 from harness.conversation import run_task
+from harness.database import LostTask
 from harness.logger import Logger
 from harness.model_client import Reply
 
@@ -58,13 +60,18 @@ class AlwaysWantsATool(FakeClient):
 # ---------- fake database ----------
 
 
+extras = []  # what each add_step saved beside the message
+
+
 @pytest.fixture(autouse=True)
 def saved_steps(monkeypatch):
     """Replaces Postgres with a list, so tests stay offline. Each item is (task_id, content)."""
     steps = []
+    extras.clear()
 
-    def fake_add_step(task_id, step_number, kind, content, tokens):
+    def fake_add_step(task_id, step_number, kind, content, tokens, **extra):
         steps.append((task_id, content))
+        extras.append(extra)
 
     def fake_fetch_saved_result(task_id, tool_id):
         for saved_task_id, content in steps:
@@ -208,3 +215,102 @@ def test_resume_understands_steps_saved_by_the_groq_version(monkeypatch):
     saved = [{"role": "assistant", "reasoning": "use add", "tool_calls": [tool_call("call_A", "add", {"a": 1, "b": 2})]}]
     monkeypatch.setattr(conversation, "build_steps_from_task", lambda task_id: saved)
     assert conversation.resume(1) == (saved, 1, saved[0])
+
+
+class Recording(conversation.BasicTools):
+    """Refuses the first answer, and numbers its save points."""
+
+    def __init__(self):
+        self.order, self.reviews = [], 0
+
+    def messages_to_send(self, messages):
+        return messages[-1:]
+
+    def execute(self, tool_call):
+        self.order.append("tool")
+        return "ok"
+
+    def save_point(self):
+        self.order.append("save point")
+        return f"commit{len(self.order)}"
+
+    def review(self, messages):
+        self.reviews += 1
+        return "the tests failed" if self.reviews == 1 else None
+
+
+def test_refused_answer_goes_back_as_a_user_message(tmp_path, saved_steps):
+    client = FakeClient([asks_for_tools(tool_call("c1", "add", {})), answers("Done"), answers("Fixed")])
+    toolset = Recording()
+    messages = [{"role": "user", "content": "Do it."}]
+
+    reply = run_task(messages, client, make_budget(), Logger(tmp_path / "run.jsonl"), 1, toolset=toolset, pickup=3)
+
+    assert reply["content"] == "Fixed"
+    saved = [content for _, content in saved_steps]
+    assert [m["role"] for m in saved] == ["assistant", "tool", "assistant", "user", "assistant"]
+    assert saved[3] == {"role": "user", "content": "the tests failed"}
+    assert [e["save_point"] for e in extras] == [None, "commit2", None, None, None]
+    assert all(e["pickup"] == 3 and e["seconds"] >= 0 for e in extras)
+    assert toolset.order == ["tool", "save point"]
+    assert all(len(request) == 1 for request in client.requests)
+
+
+def test_resume_after_feedback_asks_again(monkeypatch):
+    saved = [answers("Done").message, {"role": "user", "content": "the tests failed"}]
+    monkeypatch.setattr(conversation, "build_steps_from_task", lambda task_id: saved)
+    assert conversation.resume(1) == (saved, 2, None)
+
+
+def test_resume_reviews_an_unchecked_answer(tmp_path):
+    """Even when the answer used the last of the budget."""
+    answer, toolset, client = answers("Done").message, Recording(), FakeClient([])
+    toolset.reviews = 1  # accepts the next one
+    reply = run_task([{"role": "user", "content": "Do it."}, answer], client, make_budget(max_llm_calls=1),
+                     Logger(tmp_path / "run.jsonl"), 1, start_step=1, pending_reply=answer, toolset=toolset,
+                     spent=(1, 0, 0.0))
+    assert (reply, toolset.reviews, client.requests) == (answer, 2, [])
+
+
+@pytest.mark.parametrize("spent, calls", [((14, 0, 0.0), 1), ((0, 100, 0.0), 0), ((0, 0, 60.0), 0)])
+def test_budget_continues_after_a_crash(tmp_path, spent, calls):
+    client = AlwaysWantsATool()
+    run_task([{"role": "user", "content": "x"}], client, make_budget(max_llm_calls=15, max_tokens=100),
+             Logger(tmp_path / "run.jsonl"), 1, spent=spent)
+    assert client.calls == calls
+
+
+@pytest.fixture
+def statuses(monkeypatch):
+    changes = []
+    monkeypatch.setattr(worker, "update_task_status",
+                        lambda task_id, status, pickup=None, reason=None: changes.append((status, pickup, reason)))
+    monkeypatch.setattr(worker, "resume", lambda task_id: ([], 0, None))
+    monkeypatch.setattr(worker, "heartbeat", lambda task_id, pickup: None)
+    return changes
+
+
+def run_claimed(pickup):
+    worker.run_claimed((1, "x", pickup), client=None, budget=None, logger=None, durable=True)
+
+
+def test_lost_task_is_not_marked_failed(statuses, monkeypatch):
+    def lost(*args, **options):
+        raise LostTask
+
+    monkeypatch.setattr(worker, "run_task", lost)
+    run_claimed(pickup=1)
+    assert statuses == []
+
+
+def test_failed_task_keeps_the_reason(statuses, monkeypatch):
+    monkeypatch.setattr(worker, "run_task", lambda *args, **options: 1 / 0)
+    run_claimed(pickup=2)
+    assert statuses == [("failed", 2, "division by zero")]
+
+
+def test_task_that_keeps_crashing_fails(statuses, monkeypatch):
+    monkeypatch.setattr(worker, "run_task", lambda *args, **options: pytest.fail("it was tried again"))
+    run_claimed(pickup=6)
+    [(status, pickup, reason)] = statuses
+    assert (status, pickup) == ("failed", 6) and "5 times" in reason
