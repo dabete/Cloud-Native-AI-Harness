@@ -108,6 +108,17 @@ def get_coder_task(task_id):
         return row and dict(zip(("copy_id", "before", "after", "outcome"), row))
 
 
+def copy_is_busy(copy_id):
+    with psycopg.connect(DB_URL) as conn:
+        return conn.execute(
+            """
+            SELECT EXISTS (SELECT 1 FROM coder_tasks JOIN tasks ON tasks.id = task_id
+                           WHERE copy_id = %s AND status IN ('pending', 'running'))
+        """,
+            (copy_id,),
+        ).fetchone()[0]
+
+
 def save_coder_task(task_id, pickup, before=None, after=None, outcome=None):
     """Save the values given and leave the others as they are."""
     with psycopg.connect(DB_URL) as conn:
@@ -162,7 +173,7 @@ def get_task(task_id):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, prompt, status FROM tasks WHERE id = %s
+                SELECT id, prompt, status, reason FROM tasks WHERE id = %s
             """,
                 (task_id,),
             )

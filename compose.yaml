@@ -44,6 +44,7 @@ services:
         DURABLE: ${DURABLE:-1}  # 0 only for the crash benchmark's comparison run
       volumes:
         - workspace:/app/workspace  # shared, so a resumed task still sees files written before the crash
+        - copies:/copies  # the Coder edits these; the real project stays with the api
       networks: [default, sandbox]
       deploy:
         replicas: 3

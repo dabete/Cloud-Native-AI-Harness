@@ -74,3 +74,57 @@ def test_sandbox_refusals_explain_themselves(api, client, monkeypatch):
     monkeypatch.setattr(api, "set_up", refuse)
     response = client.post("/copies/ab12cd34/setup")
     assert (response.status_code, response.json()) == (400, {"detail": "the reason"})
+
+
+BUSY = {"detail": "The Coder is still working on this copy."}
+
+
+@pytest.fixture(autouse=True)
+def copy_is_free(api, monkeypatch):
+    monkeypatch.setattr(api, "copy_is_busy", lambda copy_id: False)
+
+
+def test_coder_task_gets_its_own_copy(api, client, monkeypatch):
+    added = []
+    monkeypatch.setattr(api, "make_copy", lambda project, copies, source: "ab12cd34")
+    monkeypatch.setattr(api, "add_coder_task", lambda prompt, copy_id: added.append((prompt, copy_id)) or 7)
+    response = client.post("/coder-tasks", params={"prompt": "Fix it"})
+    assert response.json() == {"id": 7, "copy_id": "ab12cd34"}
+    assert added == [("Fix it", "ab12cd34")]
+
+
+def test_no_task_without_a_copy(api, client, monkeypatch):
+    def refuse(*args):
+        raise CopyError("no commits")
+
+    monkeypatch.setattr(api, "make_copy", refuse)
+    monkeypatch.setattr(api, "add_coder_task", lambda *args: pytest.fail("a task was added"))
+    assert client.post("/coder-tasks", params={"prompt": "Fix it"}).status_code == 400
+
+
+def test_coder_task_shows_its_result(api, client, monkeypatch):
+    steps = [{"role": "assistant", "tool_calls": []}, {"role": "tool", "content": "x"},
+             {"role": "assistant", "content": "I fixed it."}]
+    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
+    monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
+        "copy_id": "ab12cd34", "before": {"status": "failed"}, "after": {"status": "passed"}, "outcome": "finished"})
+    monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps)
+    assert client.get("/coder-tasks/7").json() == {
+        "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "outcome": "finished", "reason": None,
+        "summary": "I fixed it.", "tests": {"before": {"status": "failed"}, "after": {"status": "passed"}},
+        "steps": steps}
+    monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps[:2])
+    assert client.get("/coder-tasks/7").json()["summary"] is None
+
+
+def test_unknown_or_old_style_task_is_not_a_coder_task(api, client, monkeypatch):
+    monkeypatch.setattr(api, "get_coder_task", lambda task_id: None)
+    assert client.get("/coder-tasks/1").status_code == 404
+
+
+@pytest.mark.parametrize("action, function", [("approve", "approve"), ("setup", "set_up"), ("run", "run_command")])
+def test_busy_copy_is_left_alone(api, client, monkeypatch, action, function):
+    monkeypatch.setattr(api, "copy_is_busy", lambda copy_id: copy_id == "ab12cd34")
+    monkeypatch.setattr(api, function, lambda *args: pytest.fail("it ran"))
+    response = client.post(f"/copies/ab12cd34/{action}")
+    assert (response.status_code, response.json()) == (409, BUSY)

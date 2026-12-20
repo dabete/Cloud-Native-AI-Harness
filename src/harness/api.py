@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -39,6 +39,11 @@ def explain_refusal(request: Request, error: CopyError | SandboxError):
     return JSONResponse({"detail": str(error)}, status_code=status)
 
 
+def refuse_if_busy(copy_id: str):
+    if copy_is_busy(copy_id):
+        raise HTTPException(status_code=409, detail="The Coder is still working on this copy.")
+
+
 @app.post("/copies")
 def start_copy():
     """Copy the project so the Coder can work on the copy."""
@@ -51,22 +56,52 @@ def copy_changes(copy_id: str):
     return show_changes(COPIES, copy_id)
 
 
-@app.post("/copies/{copy_id}/approve")
+@app.post("/copies/{copy_id}/approve", dependencies=[Depends(refuse_if_busy)])
 def approve_copy(copy_id: str):
     """Bring the approved changes back to the real project."""
     return {"changed": approve(PROJECT, COPIES, copy_id, SOURCE)}
 
 
-@app.post("/copies/{copy_id}/setup", response_class=PlainTextResponse)
+@app.post("/copies/{copy_id}/setup", response_class=PlainTextResponse, dependencies=[Depends(refuse_if_busy)])
 def set_up_copy(copy_id: str):
     """Download the packages the project lists. Do this before running commands."""
     return as_text(set_up(copy_id))
 
 
-@app.post("/copies/{copy_id}/run", response_class=PlainTextResponse)
+@app.post("/copies/{copy_id}/run", response_class=PlainTextResponse, dependencies=[Depends(refuse_if_busy)])
 def run_in_copy(copy_id: str, command: str = "pytest"):
     """Run a command in the copy, with no internet."""
     return as_text(run_command(copy_id, command))
+
+
+@app.post("/coder-tasks")
+def start_coder_task(prompt: str):
+    """Give the Coder a task. It works in a new copy of the project."""
+    copy_id = make_copy(PROJECT, COPIES, SOURCE)
+    return {"id": add_coder_task(prompt, copy_id), "copy_id": copy_id}
+
+
+@app.get("/coder-tasks/{task_id}")
+def check_coder_task(task_id: int):
+    """What the Coder did, how it ended, and the real test results."""
+    coder_task = get_coder_task(task_id)
+    if coder_task is None:
+        raise HTTPException(status_code=404, detail="Coder task not found")
+    (id, prompt, status, reason) = get_task(task_id)
+    steps = build_steps_from_task(task_id)
+    answers = [step["content"] for step in steps if step["role"] == "assistant" and step.get("content")
+               and not step.get("tool_calls")]
+    return {
+        "id": id,
+        "prompt": prompt,
+        "copy_id": coder_task["copy_id"],
+        "status": status,
+        "outcome": coder_task["outcome"],
+        "reason": reason,
+        "summary": answers[-1] if answers else None,
+        "tests": {"before": coder_task["before"], "after": coder_task["after"]},
+        "steps": steps,
+    }
 
 
 @app.post("/tasks")
@@ -80,7 +115,7 @@ def check_task(task_id: int):
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    (id, prompt, status) = task
+    (id, prompt, status, _) = task
     return {
         "id": id,
         "prompt": prompt,

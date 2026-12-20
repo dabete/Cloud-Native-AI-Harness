@@ -57,6 +57,9 @@ The project must use git and have at least one commit. It is the only folder of 
 open. Check the spelling: Docker Desktop on Windows creates a missing folder instead of complaining.
 To switch projects, change the line and run `docker compose up` again.
 
+Groq's free tier allowed 100 requests a day in December 2026, enough for a few Coder tasks.
+`AI_MODEL=openai/gpt-oss-120b` in `.env` picks a larger model with the same limits.
+
 To use another AI instead, put these in `.env`. This example is for Ollama running on your own
 computer: with Docker Desktop, `host.docker.internal` is how a container reaches your own computer, and the model
 must support tools.
@@ -65,13 +68,31 @@ must support tools.
 AI_BASE_URL=http://host.docker.internal:11434/v1
 AI_API_KEY=only-if-your-AI-needs-one
 AI_MODEL=the-model-name
+AI_MESSAGE_TOKENS=6000
 ```
+
+`AI_MESSAGE_TOKENS` is the longest message the Coder sends. Raise it for an AI without Groq's limit of 8000
+tokens a minute, so the Coder can see more of its work at once.
 
 Then open http://localhost:8000/docs to submit a task and check its status.
 
+### The Coder
+
+`POST /coder-tasks` gives a coding task to the Coder. It works in its own copy of your project, with tools
+to list, search, read, edit, write and delete files and to run commands in the sandbox. The app runs the
+project's tests before it starts and again when it says it is done. Anything it broke goes back to it, up to
+2 times. `GET /coder-tasks/{id}` shows its summary and the real test results. Nothing reaches your project
+until you approve.
+
+A task stops after 25 AI requests, 100,000 tokens or 30 minutes, and keeps its work. Every change is a save
+point (a git commit in the copy), stored with the step that made it. If a worker dies, another one puts the
+files back to the last save point and carries on.
+
+### Copies by hand
+
 The same page can copy your project (`POST /copies`), show what changed in the copy, and approve the
 changes, which puts them in your real project uncommitted. If you and the copy changed the same lines,
-nothing is applied. The agent does not edit copies yet.
+nothing is applied.
 
 It can also run a Python project's tests in a copy. First set the copy up (`POST /copies/{id}/setup`),
 which downloads the packages listed in `pyproject.toml` or `requirements.txt`. Then run a command such as
