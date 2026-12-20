@@ -152,7 +152,9 @@ def approve_task(task_id: int) -> dict:
                     "applied. Their files are now the starting point, with your changes on top:\n"
                     f"{project_copy.describe_clash(COPIES, task.copy_id, clash)}\n"
                     "Make both work, run the tests, and answer again. The user will approve again.")
+            _answer_missing(task)
             task.add_step("clash", {"role": "user", "content": text}, save_point=clash.merged)
+
             task.change(base=clash.user, before=None)
             _carry_on(task, new_budget=True)
             return {"clash": clash.names}

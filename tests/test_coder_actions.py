@@ -277,3 +277,27 @@ def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
 
         crashed = finish(f"crash{point}", crash_at=point)
         assert crashed.messages() == first.messages() and crashed.status == "approved", point
+
+
+def test_clash_after_a_half_done_batch_answers_every_call_first(user):
+    user.finish()
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [
+        tool_call("a", "read_file", {"name": "app.py"}), tool_call("b", "run_command", {"command": "x"})]},
+        "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    user.steps.append({"kind": "tool_result", "content": {"role": "tool", "tool_call_id": "a", "name": "read_file",
+                                                          "content": "ok"}, "tokens": None, "save_point": None})
+    put(user, "waiting", PAUSED)
+    user.clash = True
+    assert actions.approve_task(1) == {"clash": ["app.py"]}
+    assert [m.get("tool_call_id") or m["role"] for m in user.messages()[-4:]] == ["assistant", "a", "b", "user"]
+
+
+def test_tasks_from_before_this_piece_can_continue(user):
+    """They have test results but no record of installed packages."""
+    user.finish()
+    user.task["packages"] = None
+    put(user, "waiting", PAUSED)
+    user.script.append(answers("Still done"))
+    actions.carry_on(1)
+    user.finish()
+    assert user.task["packages"]["ready"] and user.status == "done"

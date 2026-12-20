@@ -680,3 +680,38 @@ def test_a_crash_anywhere_in_a_conversation_gives_the_same_result(world):
     assert expected.files["app.py"] == b"return a + b\r\n" and "n.py" not in expected.files
     for point in range(1, first.points + 1):
         assert world(PAUSING, name=f"crash{point}").finish(crash_at=point, actions=actions) == expected, point
+
+
+def test_old_task_after_a_clash_installs_the_users_list_not_the_coders(world):
+    w = world([answers("Done"), answers("Fixed")])
+    w.finish()
+    w.task["packages"] = None
+    w.saved_files["user"] = {"app.py": b"return a - b\r\n", "packages.txt": b"pytest\nrequests\n"}
+    w.saved_files["merged"] = {"app.py": b"return a - b\r\n", "packages.txt": b"pytest\nrequests\nevil\n"}
+    with w.locked(1) as task:
+        task.add_step("clash", {"role": "user", "content": "A clash"}, save_point="merged")
+        task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
+    result = w.finish()
+    assert result.packages["entries"] == ["pytest", "requests"]
+
+
+def test_users_own_packages_are_not_asked_about_after_a_clash(world, monkeypatch):
+    def listing():
+        text = (w.copy / "packages.txt").read_text() if (w.copy / "packages.txt").exists() else "pytest"
+        if "<<<" in text:
+            raise SandboxError("pyproject.toml could not be read")
+        return {"entries": sorted(text.split()), "digest": " ".join(sorted(text.split()))}
+
+    w = world([answers("Done"),
+               asks_for_tools(tool_call("1", "write_file", {"name": "packages.txt", "content": "pytest\nrequests\nsix\n"}),
+                              packages("2")),
+               answers("Fixed")])
+    monkeypatch.setattr(coder, "package_list", lambda copy: listing())
+    w.finish()
+    w.saved_files["user"] = {"app.py": b"return a - b\r\n", "packages.txt": b"pytest\nrequests\n"}
+    w.saved_files["merged"] = {"app.py": b"return a - b\r\n", "packages.txt": b"<<<\nrequests\n===\nsix\n>>>\n"}
+    with w.locked(1) as task:
+        task.add_step("clash", {"role": "user", "content": "A clash"}, save_point="merged")
+        task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
+    w.finish(until="waiting")
+    assert w.task["ask"]["added"] == ["six"]

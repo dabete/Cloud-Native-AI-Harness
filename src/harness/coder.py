@@ -141,16 +141,17 @@ class CoderTools(BasicTools):
         self._check_ask(reason, "reason")
         now = package_list(COPIES / self._copy_id)
         installed = self._packages
-        if now["digest"] == installed["digest"]:
-            if installed["ready"]:
-                raise ValueError("The package list has not changed. Add the packages to it first")
-            # the list is back to one already allowed, after a failed install: no need to ask again
+        if now["digest"] == installed["digest"] and installed["ready"]:
+            raise ValueError("The package list has not changed. Add the packages to it first")
+        allowed = set(installed["entries"]) | set(installed.get("users", []))  # the user's own files count
+        if now["digest"] == installed["digest"] or set(now["entries"]) <= allowed:
+            # back to a list already allowed, or only what the user listed themselves: no need to ask
             self._packages, text = _set_up(self._copy_id, now, installed)
             db.save_coder_task(self._task_id, self._pickup, packages=self._packages)
             return text
         raise NeedsUser({
             "kind": "packages", "call_id": self._call_id, "reason": reason,
-            "added": sorted(set(now["entries"]) - set(installed["entries"])),
+            "added": sorted(set(now["entries"]) - allowed),
             "removed": sorted(set(installed["entries"]) - set(now["entries"])),
             "digest": now["digest"],
         })
@@ -201,7 +202,7 @@ def _set_up(copy_id: str, wanted: Packages | None, previous: dict | None, origin
     original = previous["original"] if original is None and previous["digest"] else original
     if relock is None:
         relock = bool(wanted and original and wanted["digest"] != original)
-    failed = {**previous, "original": original, "ready": False}
+    failed = {**previous, "original": original, "ready": False}  # keeps "users", the user's own list
     try:
         result = sandbox_client.set_up(copy_id, relock=relock)
     except SandboxUnavailable:
@@ -210,7 +211,7 @@ def _set_up(copy_id: str, wanted: Packages | None, previous: dict | None, origin
         return failed, f"Error: {error}"
     if not result["passed"] or wanted is None:
         return failed, f"Installing failed.\n\n{result['output']}"
-    return {**wanted, "original": original, "ready": True}, "The packages are installed."
+    return {**previous, **wanted, "original": original, "ready": True}, "The packages are installed."
 
 
 def _list(copy_id: str) -> Packages | None:
@@ -225,15 +226,16 @@ def _first_test_run(copy_id: str, start: str, latest: str, packages: dict | None
     or when the work's list adds only packages the user already allowed or listed themselves."""
     project_copy.restore(COPIES, copy_id, start)
     users = _list(copy_id)
+    problem = None
+    if packages is None:  # nothing installed yet, or a task from before packages were recorded
+        packages, text = _set_up(copy_id, users, None, original=users and users["digest"], relock=False)
+        problem = None if packages["ready"] else text  # installed from the starting point, never the work
     project_copy.restore(COPIES, copy_id, latest)
     wanted = _list(copy_id)
-    problem = None
-    if packages is None:
-        packages, text = _set_up(copy_id, wanted, None, original=users and users["digest"], relock=False)
-        problem = None if packages["ready"] else text
-    elif wanted and wanted["digest"] != packages["digest"] and set(wanted["entries"]) <= (
+    if wanted and wanted["digest"] != packages["digest"] and set(wanted["entries"]) <= (
             set(packages["entries"]) | set(users["entries"] if users else [])):
         packages, _ = _set_up(copy_id, wanted, packages, original=users and users["digest"])
+    packages = {**packages, "users": users["entries"] if users else []}
     if problem is not None:
         reason, _, output = problem.partition("\n\n")
         reason = reason.removeprefix("Error: ") if reason.startswith("Error:") else (
@@ -297,7 +299,8 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
     project_copy.restore(COPIES, copy_id, latest)
 
     before, packages = task["before"], task["packages"]
-    if before is None:
+    if before is None or packages is None:
+
         before, packages = _first_test_run(copy_id, start, latest, packages)
         db.save_coder_task(task_id, pickup, before=before, packages=packages)
     if task["ask"] and task["ask"].get("allowed"):
