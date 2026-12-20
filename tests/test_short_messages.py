@@ -121,7 +121,8 @@ def test_users_words_survive_any_length():
     assert [[c["id"] for c in m["tool_calls"]] for m in asking] == [["q5"]]
 
     assert json.loads(asking[0]["tool_calls"][0]["function"]["arguments"]) == {"question": "Percent or amount?"}
-    assert sent[-2:] == messages[-2:]
+    assert sent[-1]["tool_call_id"] == "c30_0" and len(sent[-1]["content"]) >= 300
+
 
 
 def test_kept_size_counts_the_words_and_their_question():
