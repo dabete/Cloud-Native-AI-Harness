@@ -30,7 +30,8 @@ def test_copy_changes_and_approve(api, client, monkeypatch):
 @pytest.mark.parametrize("error, status", [(UnknownCopy, 404), (Clash, 409), (CopyError, 400)])
 def test_refusals_explain_themselves(api, client, monkeypatch, error, status):
     def refuse(*args):
-        raise error("the reason")
+        raise error("the reason", [], "u", "w", "m") if error is Clash else error("the reason")
+
 
     monkeypatch.setattr(api, "approve", refuse)
     response = client.post("/copies/ab12cd34/approve")
