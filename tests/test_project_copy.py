@@ -367,3 +367,94 @@ def test_empty_project_inside_the_copy_does_not_stop_a_save_point(project, copie
     (demo / "app.py").write_bytes(b"demo\n")
     save_point(copies, copy_id, base(copies, copy_id))
     assert "demo/app.py" in show_changes(copies, copy_id)
+
+
+def test_approve_takes_the_save_point_not_the_live_files(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "a.txt").write_bytes(b"saved\n")
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    (copies / copy_id / "a.txt").write_bytes(b"not saved\n")
+    (copies / copy_id / "b.txt").write_bytes(b"not saved\n")
+    assert approve(project, copies, copy_id, "here", work=work) == ["a.txt"]
+    assert (project / "a.txt").read_bytes() == b"saved\n" and not (project / "b.txt").exists()
+
+
+def clashing(project, copies):
+    """The user and the Coder change line 3 of untouched.py; the Coder deletes app.py, which the user changed."""
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    (copy / "untouched.py").write_bytes(lines(l3="coder"))
+    (copy / "app.py").unlink()
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    (project / "untouched.py").write_bytes(lines(l3="user"))
+    (project / "app.py").write_bytes(lines(l1="user"))
+    return copy_id, work
+
+
+def test_clash_gives_the_merged_work_with_marks(project, copies):
+    copy_id, work = clashing(project, copies)
+    before, before_git = files(project), git_data(project)
+    with pytest.raises(Clash) as clash:
+        approve(project, copies, copy_id, "here", work=work)
+    assert clash.value.names == ["app.py", "untouched.py"]
+    merged = git(copies / copy_id, "show", f"{clash.value.merged}:untouched.py")
+    assert b"<<<<<<< refs/harness/user\r\nuser\r\n=======\r\ncoder\r\n>>>>>>> refs/harness/coder\r\n" in merged
+    assert git(copies / copy_id, "show", f"{clash.value.user}:app.py") == lines(l1="user")
+    assert files(project) == before and git_data(project) == before_git
+    text = project_copy.describe_clash(copies, copy_id, clash.value)
+    assert "untouched.py: both versions are in the file, between marks" in text
+    assert "app.py: you deleted it and the user changed it; the user's version is there" in text
+
+
+def test_clash_in_a_file_that_is_not_text(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (project / "image.png").write_bytes(b"\0base")
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "image.png").write_bytes(b"\0coder")
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    (project / "image.png").write_bytes(b"\0user")
+    with pytest.raises(Clash) as clash:
+        approve(project, copies, copy_id, "here", work=work)
+    text = project_copy.describe_clash(copies, copy_id, clash.value)
+    assert "image.png: it is not text, so the user's version is there" in text
+
+
+def test_marks_are_never_approved(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "untouched.py").write_bytes(lines(l3="<<<<<<< refs/harness/user"))
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    with pytest.raises(CopyError, match="still has clash marks: untouched.py"):
+        approve(project, copies, copy_id, "here", work=work)
+    assert (project / "untouched.py").read_bytes() == lines()
+
+
+def test_approving_twice_says_so(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "a.txt").write_bytes(b"a\n")
+    approve(project, copies, copy_id, "here")
+    with pytest.raises(project_copy.AlreadyApproved):
+        approve(project, copies, copy_id, "here")
+
+
+def test_changes_between_reads_no_files(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    (copies / copy_id / "a.txt").write_bytes(b"saved\n")
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    (copies / copy_id / "b.txt").write_bytes(b"later\n")
+    diff = project_copy.changes_between(copies, copy_id, base(copies, copy_id), work)
+    assert "a.txt" in diff and "b.txt" not in diff
+
+
+def test_is_ignored(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    assert project_copy.is_ignored(copies, copy_id, "secret.txt")
+    assert not project_copy.is_ignored(copies, copy_id, "x.py")
+
+
+def test_delete_copy_twice(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    project_copy.delete_copy(copies, copy_id)
+    project_copy.delete_copy(copies, copy_id)
+    assert not (copies / copy_id).exists()
+    with pytest.raises(UnknownCopy):
+        project_copy.delete_copy(copies, "../x")

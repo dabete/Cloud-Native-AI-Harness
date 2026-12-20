@@ -23,7 +23,18 @@ class UnknownCopy(CopyError):
 
 
 class Clash(CopyError):
-    """The message names the files."""
+    """The message names the files. `merged` holds both sides, with marks where they clash."""
+
+    def __init__(self, message: str, names: list[str], user: str, work: str, merged: str):
+        super().__init__(message)
+        self.names, self.user, self.work, self.merged = names, user, work, merged
+
+
+class AlreadyApproved(CopyError):
+    pass
+
+
+MARKS = r"^(<<<<<<<|>>>>>>>) refs/harness/(user|coder)"
 
 
 _approving = threading.Lock()
@@ -138,6 +149,43 @@ def show_changes(copies: Path, copy_id: str) -> str:
     return _git(copy, "diff", "--no-color", base, now).decode("utf-8", errors="replace")
 
 
+def changes_between(copies: Path, copy_id: str, old: str, new: str) -> str:
+    """The diff between two save points. Reads no files, so a running command cannot change it."""
+    copy, _ = _open(copies, copy_id)
+    return _git(copy, "diff", "--no-color", old, new).decode("utf-8", errors="replace")
+
+
+def is_ignored(copies: Path, copy_id: str, name: str) -> bool:
+    copy, _ = _open(copies, copy_id)
+    return bool(_git(copy, "check-ignore", "--", name, ok=(0, 1)).strip())
+
+
+def delete_copy(copies: Path, copy_id: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{8}", copy_id):
+        raise UnknownCopy("There is no copy with that ID.")
+    if (copies / copy_id).exists():
+        shutil.rmtree(copies / copy_id, onexc=_force_delete)
+
+
+def describe_clash(copies: Path, copy_id: str, clash: Clash) -> str:
+    """A line per file, telling the Coder what is in it now."""
+    copy, _ = _open(copies, copy_id)
+    user = set(_names(copy, "ls-tree", "-r", "-z", "--name-only", clash.user))
+    work = set(_names(copy, "ls-tree", "-r", "-z", "--name-only", clash.work))
+    lines = []
+    for name in clash.names:
+        if name not in work:
+            what = "you deleted it and the user changed it; the user's version is there"
+        elif name not in user:
+            what = "the user deleted it and you changed it; your version is there"
+        elif _git(copy, "diff", "--numstat", clash.user, clash.work, "--", name).startswith(b"-"):
+            what = "it is not text, so the user's version is there"
+        else:
+            what = "both versions are in the file, between marks"
+        lines.append(f"- {name}: {what}")
+    return "\n".join(lines)
+
+
 def base(copies: Path, copy_id: str) -> str:
     """Save point 0: the copy as it was made."""
     return _open(copies, copy_id)[1]
@@ -222,27 +270,36 @@ def _undo(copy: Path, project: Path, before: str, names: list[str]) -> str:
     return ", ".join(_names(copy, "diff", "--name-only", "-z", "--no-renames", before, now))
 
 
-def approve(project: Path, copies: Path, copy_id: str, source: str) -> list[str]:
+def approve(project: Path, copies: Path, copy_id: str, source: str, base: str | None = None,
+            work: str | None = None) -> list[str]:
+    """Bring `work` (a save point; the live files if None) back, compared with `base` (the copy's start if None)."""
     with _approving:
-        copy, base = _open(copies, copy_id)
+        copy, start = _open(copies, copy_id)
+        base = base or start
         origin = _setting(copy, "harness.source")
         if origin != source:
             raise CopyError(f"This copy was made from '{origin}', so it cannot be applied to '{source}'.")
         if _setting(copy, "harness.approved"):
-            raise CopyError("These changes were already approved.")
-        coder = _snapshot(copy, copy, base)
+            raise AlreadyApproved("These changes were already approved.")
+        coder = work or _snapshot(copy, copy, base)
         if not _names(copy, "diff", "--name-only", "-z", base, coder):
             raise CopyError("No changes to approve.")
+        marked = _names(copy, "diff", "--name-only", "-z", f"-G{MARKS}", base, coder)
+        if marked:
+            raise CopyError("This still has clash marks: " + ", ".join(marked))
         user = _snapshot(copy, project, base)
         # The reflog keeps the first snapshot findable if a crash partway means approving twice.
         _git(copy, "update-ref", "--create-reflog", "refs/harness/before-approval", user)
+        _git(copy, "update-ref", "refs/harness/user", user)  # these names label the clash marks
+        _git(copy, "update-ref", "refs/harness/coder", coder)
 
         merged = _git(copy, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages",
-                      coder, user, ok=(0, 1)).split(b"\0")
-        clashes = [name.decode() for name in merged[1:] if name]
+                      "refs/harness/user", "refs/harness/coder", ok=(0, 1)).split(b"\0")
+        clashes = sorted({name.decode() for name in merged[1:] if name})
         if clashes:
+            both = _git(copy, "commit-tree", merged[0].decode(), "-p", user, "-m", "clash").decode().strip()
             raise Clash("You and the Coder changed the same part of these files, so nothing was applied: "
-                        + ", ".join(clashes))
+                        + ", ".join(clashes), clashes, user, coder, both)
         tree = merged[0].decode()
 
         patch = _git(copy, "diff", "--binary", "--no-renames", user, tree)
