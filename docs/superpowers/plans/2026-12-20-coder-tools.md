@@ -797,19 +797,23 @@ git add src tests compose.yaml README.md
 git commit -m "feat: start and check Coder tasks from the docs page"
 ```
 
-- [ ] **Step 5: Try it for real**
+- [ ] **Step 5: Try it on the real stack with a scripted AI (0 Groq requests)**
 
-**Ask the user before this step:** it uses up to about 60 of the day's 100 Groq requests. Use `AI_MODEL=openai/gpt-oss-120b` and `PROJECT_DIR` for this run only, and a practice project in a Windows folder with Windows line endings: a small shop with 3 files, a bug that fails one test, and one unrelated test that already fails.
+A small OpenAI-compatible server, outside the repo, answers from a script by counting the replies already in the conversation. Point the workers at it with `AI_BASE_URL` for this run only. Use a practice project in a Windows folder with Windows line endings: a small shop with 3 files, a bug that fails one test, and one unrelated test that already fails.
 
-1. "Fix the failing total test." Expected: `finished`; the total test passes in `after`; the unrelated one is still listed and was not sent back.
-2. Read the changes, then approve. Expected: only that fix in the real project, uncommitted, with Windows line endings.
-3. "Add a discount function with tests." Kill its worker during the second AI request, with `docker kill`. Expected: another worker continues after about 30 seconds; the files match the saved steps; `finished`.
-4. Approve while a task works. Expected: 409.
-5. Run one old-style `run_python` task. Expected: the right answer.
+1. The script breaks a test, gets the failure sent back, then fixes it. Expected: `finished`; the unrelated failure is still listed and was not sent back.
+2. Approve while a task works. Expected: 409.
+3. Kill the worker with `docker kill` while a command runs. Expected: another worker continues after about 30 seconds, and the files match the saved steps.
+4. Read the changes, then approve. Expected: only those changes in the real project, uncommitted, with Windows line endings.
+5. The server answers 429 with `retry-after: 900`. Expected: `AI limit reached`, with the changes kept.
+
+- [ ] **Step 6: One real Coder task (about 15 Groq requests, never more than 25)**
+
+**Ask the user before this step.** With `AI_MODEL=openai/gpt-oss-120b`: "The total is wrong when there is a discount. Fix it, and add a test." Expected: `finished`, the total test passes in `after`, and the changes are worth approving.
 
 Record the requests and tokens each task used, and anything surprising, under "Learned" in the spec. Remove the practice copies, containers and volumes.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add docs/superpowers/specs/2026-12-20-coder-tools-design.md

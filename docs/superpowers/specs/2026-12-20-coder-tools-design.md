@@ -71,7 +71,7 @@ Asking the user, stopping a task, giving it more budget, asking for changes, sen
 ## Testing
 
 - Automatic, offline, with the fake AI and real git on temporary folders: a crash at every point between a tool running and its step being saved; a worker that lost its task; resuming after test failures were sent back; failures that were already there; every ending; both kinds of line ending; shortcuts and `.git` paths; shortening a long conversation into one that is still valid.
-- By hand, in Docker, with `gpt-oss-120b`: fix a bug, add a small feature, and kill the worker partway. Uses up to about 60 of the 100 daily Groq requests, so ask first.
+- By hand, in Docker, with a scripted stand-in for the AI: crashes, approving and the endings, for 0 Groq requests. Then one real task with `gpt-oss-120b`: about 15 requests, never more than 25, so ask first. (The user asked for fewer than the first plan's 60.)
 
 ## Learned on 2026-12-20
 
