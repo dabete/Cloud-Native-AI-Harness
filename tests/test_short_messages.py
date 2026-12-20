@@ -93,3 +93,52 @@ def test_large_writes_are_shortened_and_results_stay_readable(messages):
     assert tokens(sent) <= 4000 and messages == before
     assert json.loads(sent[2]["tool_calls"][0]["function"]["arguments"])["name"] == "big.py"
     assert sent[3]["content"] == messages[3]["content"]
+
+
+def asked(n, answer):
+    """A reply that reads a file and asks the user; the answer is the last message."""
+    return [{"role": "assistant", "reasoning": "r" * 300, "tool_calls": [
+                {"id": f"r{n}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}},
+                {"id": f"q{n}", "type": "function", "function": {
+                    "name": "ask_user", "arguments": json.dumps({"question": "Percent or amount?"})}}]},
+            {"role": "tool", "tool_call_id": f"r{n}", "name": "read_file", "content": "x" * 3000},
+            {"role": "tool", "tool_call_id": f"q{n}", "name": "ask_user", "content": answer}]
+
+
+def test_users_words_survive_any_length():
+    said = {"role": "user", "content": "Use the shop's own rounding. " * 20}
+    messages = (HEAD + exchange(1, 3000) + exchange(2, 3000) + exchange(3, 3000) + [said]
+                + exchange(4, 3000) + asked(5, "Percent, " * 50)
+                + [m for n in range(6, 31) for m in exchange(n, 3000)])
+    kept = frozenset({8, 13})
+    assert messages[8] is said and messages[13]["tool_call_id"] == "q5"
+    before = copy.deepcopy(messages)
+    sent = fit(messages, 1500, kept=kept)  # small enough that the exchange with the question is dropped
+    check_valid(sent)
+    assert tokens(sent) <= 1500 and messages == before
+    assert said in sent and messages[13] in sent
+    asking = [m for m in sent if any(c["id"] == "q5" for c in m.get("tool_calls") or [])]
+    assert [[c["id"] for c in m["tool_calls"]] for m in asking] == [["q5"]]
+
+    assert json.loads(asking[0]["tool_calls"][0]["function"]["arguments"]) == {"question": "Percent or amount?"}
+    assert sent[-2:] == messages[-2:]
+
+
+def test_kept_size_counts_the_words_and_their_question():
+    from harness.short_messages import kept_size
+    messages = HEAD + asked(1, "yes")
+    assert kept_size(messages, frozenset({1, 4})) == (
+        tokens(messages[1]) + tokens(messages[4]) + tokens(messages[2]["tool_calls"][1]))
+
+
+def test_full_allowance_still_fits():
+    import harness.coder as coder
+    from harness.short_messages import kept_size
+    limit = coder.MESSAGE_TOKENS - tokens(coder.CoderTools.schemas)
+    messages = [{"role": "system", "content": coder.INSTRUCTIONS}, {"role": "user", "content": "p" * 3400},
+                *exchange(1, 3000), {"role": "user", "content": "u" * 3400}, *exchange(2, 9000)]
+    kept = frozenset({1, 4})
+    assert kept_size(messages, kept) <= coder.MESSAGE_TOKENS * 2 // 5
+    sent = fit(messages, limit, kept=kept)
+    check_valid(sent)
+    assert tokens(sent) <= limit and messages[4] in sent and len(sent[-1]["content"]) >= 300

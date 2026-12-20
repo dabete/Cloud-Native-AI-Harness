@@ -18,10 +18,13 @@ def _cut(text: str, size: int, note: str) -> str:
     return text if len(text) <= size + len(note) else text[:size] + note
 
 
-def _shorten_arguments(message: dict) -> None:
+def _shorten_arguments(message: dict, keep: frozenset = frozenset()) -> None:
     calls = []
     for call in message.get("tool_calls") or []:
         function = call["function"]
+        if call["id"] in keep:
+            calls.append(call)
+            continue
         try:
             arguments = {name: _cut(value, SHORTEST, CUT_ARGUMENT) if isinstance(value, str) else value
                          for name, value in json.loads(function["arguments"]).items()}
@@ -33,35 +36,70 @@ def _shorten_arguments(message: dict) -> None:
         message["tool_calls"] = calls
 
 
-def fit(messages: list[dict], limit: int) -> list[dict]:
-    """Shorten the oldest parts first. The task and the newest exchange always stay."""
+def _asked_for(messages: list[dict], kept: frozenset[int]) -> frozenset[str]:
+    """The IDs of the calls whose results are the user's words."""
+    return frozenset(messages[i]["tool_call_id"] for i in kept if messages[i]["role"] == "tool")
+
+
+def kept_size(messages: list[dict], kept: frozenset[int]) -> int:
+    """The size of the user's words, with the question each answer belongs to."""
+    ids = _asked_for(messages, kept)
+    calls = [call for message in messages for call in message.get("tool_calls") or [] if call["id"] in ids]
+    return sum(tokens(messages[i]) for i in kept) + sum(tokens(call) for call in calls)
+
+
+def _remnants(sent: list[dict], start: int, end: int, kept: frozenset[int]) -> list[dict]:
+    """What must stay of a dropped exchange: the user's words, and a kept answer's question."""
+    left = []
+    for i in range(start, end):
+        if i not in kept:
+            continue
+        if sent[i]["role"] == "tool":
+            calls = [call for call in sent[start]["tool_calls"] if call["id"] == sent[i]["tool_call_id"]]
+            left.append({key: value for key, value in sent[start].items() if key != "reasoning"} | {"tool_calls": calls})
+        left.append(sent[i])
+    return left
+
+
+def fit(messages: list[dict], limit: int, kept: frozenset[int] = frozenset()) -> list[dict]:
+    """Shorten the oldest parts first. The task, the newest exchange and the `kept` messages (what the user
+    wrote, by index) always stay word for word."""
     replies = [i for i, message in enumerate(messages) if message["role"] == "assistant"]
     if not replies or tokens(messages) <= limit:
         return list(messages)
     first, newest = replies[0], replies[-1]
+    keep_ids = _asked_for(messages, kept)
     sent = [dict(message) for message in messages]
 
     for message in sent[:newest]:
         message.pop("reasoning", None)
-    for message in sent[:newest]:
+    for i, message in enumerate(sent[:newest]):
         if tokens(sent) <= limit:
             return sent
+        if i in kept:
+            continue
         if message["role"] == "tool":
             note = READ_AGAIN if message.get("name") in READ_ONLY else LEFT_OUT
             if len(message["content"]) > max(len(note), SHORTEST):
                 message["content"] = note
         else:
-            _shorten_arguments(message)
+            _shorten_arguments(message, keep_ids)
 
     # An exchange is a reply and everything up to the next reply, so no call loses its result.
-    for start in replies[1:]:
+    shortened = sent
+    for n, start in enumerate(replies[1:], 1):
         if tokens(sent) <= limit:
             return sent
-        sent = sent[:first] + sent[len(sent) - (len(messages) - start):]
+        dropped = [m for a, b in zip(replies[:n], replies[1:n + 1]) for m in _remnants(shortened, a, b, kept)]
+        sent = shortened[:first] + dropped + shortened[start:]
 
     if tokens(sent) > limit:
-        _shorten_arguments(sent[first])
-    results = [message for message in sent if message["role"] == "tool"]
+        for message in sent:
+            if message["role"] == "assistant":
+                _shorten_arguments(message, keep_ids)
+    users = [message for i, message in enumerate(shortened) if i in kept]
+    results = [message for message in sent if message["role"] == "tool" and not any(m is message for m in users)]
+
     full = [message["content"] for message in results]
     share = limit * 3 // max(len(results), 1)
     while results and tokens(sent) > limit and share >= SHORTEST:
