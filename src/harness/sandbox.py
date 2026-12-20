@@ -1,5 +1,191 @@
+"""Start the containers that run untrusted code. Only sandbox_service.py uses this: it needs the Docker socket."""
+import re
+import shutil
+import threading
+from pathlib import Path
+from typing import TypedDict
+
 import docker
 import requests
+from docker.types import LogConfig, Mount
+
+from .python_project import SandboxError, clean_package_list
+
+COPIES = Path("/copies")
+ENVS = Path("/envs")  # each copy's installed packages
+COPIES_VOLUME = "harness_copies"  # these names are set in compose.yaml
+ENVS_VOLUME = "harness_envs"
+
+IMAGE = "ghcr.io/astral-sh/uv:python3.13-trixie"
+LABEL = "harness.sandbox"
+SETUP_MINUTES = 10
+COMMAND_MINUTES = 5
+KEEP_START, KEEP_END = 5_000, 15_000  # characters of output
+
+NO_INTERNET = re.compile("Temporary failure in name resolution|Name or service not known|"
+                         "No address associated with hostname|Network is unreachable|Could not resolve host|"
+                         "Failed to establish a new connection", re.IGNORECASE)
+TIMEOUTS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)  # what wait() raises
+
+UV = {
+    "UV_PROJECT_ENVIRONMENT": "/env/venv",
+    "VIRTUAL_ENV": "/env/venv",
+    "UV_PYTHON_INSTALL_DIR": "/env/python",
+    "UV_LINK_MODE": "copy",
+}
+
+_starting = threading.Lock()
+_current = {}  # container name -> the newest container with that name
+
+
+class Result(TypedDict):
+    passed: bool
+    exit_code: int | None  # None when it was stopped for time
+    output: str
+
+
+def _log_limit() -> LogConfig:
+    return LogConfig(type="json-file", config={"max-size": "10m", "max-file": "2"})
+
+
+def _mount(target: str, volume: str, subpath: str, read_only: bool) -> Mount:
+    mount = Mount(target, volume, type="volume", read_only=read_only)
+    mount["VolumeOptions"] = {"Subpath": subpath}  # the docker package has no option for this
+    return mount
+
+
+def _check_copy(copy_id: str) -> None:
+    if not re.fullmatch(r"[0-9a-f]{8}", copy_id) or not (COPIES / copy_id / ".git").is_dir():
+        raise SandboxError("There is no copy with that ID.")
+
+
+def _remove(container) -> None:
+    try:
+        container.remove(force=True)
+    except docker.errors.NotFound:
+        pass
+
+
+def _remove_old(client, copy_id: str) -> None:
+    try:
+        _remove(client.containers.get(f"sandbox-{copy_id}"))
+    except docker.errors.NotFound:
+        pass
+
+
+def _start(client, copy_id: str, command: str, **options):
+    name = f"sandbox-{copy_id}"
+    _current[name] = client.containers.run(
+        IMAGE,
+        ["sh", "-c", command],
+        name=name,
+        labels=[LABEL],
+        detach=True,
+        init=True,
+        mem_limit="2g",
+        memswap_limit="2g",
+        nano_cpus=2_000_000_000,
+        pids_limit=256,
+        cap_drop=["ALL"],
+        security_opt=["no-new-privileges"],
+        log_config=_log_limit(),
+        **options,
+    )
+    return _current[name]
+
+
+def _finish(copy_id: str, container, minutes: int, offline: bool) -> Result:
+    name = f"sandbox-{copy_id}"
+    replaced = SandboxError("This was stopped because a newer command was started in the same copy.")
+    try:
+        try:
+            exit_code = container.wait(timeout=minutes * 60)["StatusCode"]
+        except TIMEOUTS:
+            exit_code = None
+        output = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")
+        container.reload()
+        out_of_memory = container.attrs["State"]["OOMKilled"]
+        if _current.get(name) is not container:
+            raise replaced
+    except docker.errors.APIError as error:
+        if isinstance(error, docker.errors.NotFound) or _current.get(name) is not container:
+            raise replaced from None
+        raise
+    finally:
+        _remove(container)
+
+    notes = []
+    if exit_code is None:
+        notes.append(f"It was stopped after {minutes} minutes.")
+    elif exit_code != 0 and out_of_memory:
+        notes.append("It ran out of memory (2 GB).")
+    connection_failed = NO_INTERNET.search(output)  # before cutting, so the message is not lost with the middle
+    cut = len(output) - KEEP_START - KEEP_END
+    if cut > 0:
+        output = f"{output[:KEEP_START]}\n[... {cut} characters cut ...]\n{output[-KEEP_END:]}"
+    if exit_code != 0 and offline and connection_failed:
+        notes.append("This sandbox has no internet, so this may not be a bug in the code.")
+    return {"passed": exit_code == 0, "exit_code": exit_code, "output": "\n\n".join([output, *notes])}
+
+
+def set_up(copy_id: str) -> Result:
+    """Install the packages the copy's project lists. The container sees the list, never the code."""
+    _check_copy(copy_id)
+    client = docker.from_env()
+    with _starting:
+        _remove_old(client, copy_id)  # first, so nothing can change the files while they are read
+        files, commands = clean_package_list(COPIES / copy_id)
+        env = ENVS / copy_id
+        if env.exists():
+            shutil.rmtree(env)
+        (env / "list").mkdir(parents=True)
+        for name, text in files.items():
+            (env / "list" / name).write_text(text, encoding="utf-8")
+        # Nothing may start the installed Python here: a package can run code when it starts.
+        container = _start(
+            client, copy_id, " && ".join([*commands, "touch /env/ready"]),
+            network_mode="bridge",
+            working_dir="/env/list",
+            environment=UV,
+            mounts=[_mount("/env", ENVS_VOLUME, copy_id, read_only=False)],
+        )
+    return _finish(copy_id, container, SETUP_MINUTES, offline=False)
+
+
+def run_command(copy_id: str, command: str) -> Result:
+    """Run a command in the copy with no internet. Its .git and packages are read-only."""
+    _check_copy(copy_id)
+    client = docker.from_env()
+    with _starting:
+        if not (ENVS / copy_id / "ready").exists():
+            raise SandboxError("Set up this copy first, so its packages are installed.")
+        _remove_old(client, copy_id)
+        container = _start(
+            client, copy_id, command,
+            network_mode="none",
+            working_dir="/project",
+            environment={
+                **UV,
+                "UV_NO_SYNC": "1",
+                "UV_OFFLINE": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",  # __pycache__ could appear as a change to approve
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONPATH": "/project:/project/src",  # the project itself is not installed
+                "PATH": "/env/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            },
+            mounts=[
+                _mount("/project", COPIES_VOLUME, copy_id, read_only=False),
+                _mount("/project/.git", COPIES_VOLUME, f"{copy_id}/.git", read_only=True),
+                _mount("/env", ENVS_VOLUME, copy_id, read_only=True),
+            ],
+        )
+    return _finish(copy_id, container, COMMAND_MINUTES, offline=True)
+
+
+def remove_leftovers() -> None:
+    """Remove sandboxes left running when the service last stopped."""
+    for container in docker.from_env().containers.list(all=True, filters={"label": LABEL}):
+        _remove(container)
 
 
 def run_python(code):
@@ -7,18 +193,20 @@ def run_python(code):
     container = client.containers.run(
         "python:3.12-slim",
         ["python", "-u", "-c", code],
+        labels=[LABEL],
         detach=True,
         network_mode="none",
         mem_limit="256m",
         memswap_limit="256m",
         nano_cpus=1_000_000_000,
+        log_config=_log_limit(),
     )
     try:
         status = container.wait(timeout=10)["StatusCode"]
-        output = container.logs(stdout=True, stderr=True).decode()
+        output = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")
         # "Error:" prefix is what the logger in conversation.py detects
         return output if status == 0 else f"Error: exit {status}\n{output}"
-    except requests.exceptions.ConnectionError:  # what wait() raises on timeout
+    except TIMEOUTS:
         return (
             "Error: code timed out after 10 seconds and was stopped. "
             "Check for infinite loops or make the code do less work."
