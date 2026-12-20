@@ -1,6 +1,6 @@
 # Pause and ask: design
 
-**Status: waiting for the user's approval.**
+**Status: built and tried on Groq on 2026-12-20, on branch `feat/pause-and-ask`, not yet merged.**
 
 Piece 6 of `docs/superpowers/plans/roadmap.md`, branch `feat/pause-and-ask`. It builds "Waiting, budgets and endings" and the rest of "Approving" from `2026-12-17-agent-library-design.md`.
 
@@ -96,3 +96,11 @@ Internet for a command (piece 6b), the web page and its notifications (piece 7),
 
 - Automatic, offline: the crash-at-every-point test, extended with a question, a stop, a package, changes to finished work and a clash; every action in every state; repeated clicks; a conversation of more than 5 answers; a long conversation that still holds every word from the user; changed package lists after permission was given.
 - By hand, in Docker, with the scripted AI (0 Groq requests): each action once, plus a restart while a question is waiting. Then one real task that should make it ask, about 15 requests and at most 25, after asking the user.
+
+## Learned on 2026-12-20
+
+- **Two real tasks** with `gpt-oss-120b` used 26 requests and about 57,000 tokens, one more request than the 25 promised. Nothing stops a task at a request count, so a promise like that can only be estimated.
+- "Add a discount to the cart." (12 requests, 26,236 tokens) did not ask. The shop already had a `discount_percent` setting, so the Coder settled the meaning by looking, as its instructions say. A request to make it ask must leave a choice the project cannot answer.
+- "Add free delivery for big orders." (14 requests, 31,029 tokens) asked after 8 requests: what fee, what threshold, and where in the code. After the answer it carried on, added `cost_with_delivery()` and 2 tests, and all 5 tests passed. Pausing, answering and carrying on work with a real model.
+- **Its first question failed**: it called `ask_user` with a `choices` argument, which the tool does not take, and got `Error: ... unexpected keyword argument 'choices'`. It asked again without it, at the cost of one request. The instructions tell it to "give the choices", which likely invites the argument.
+- **Both tasks added `owner = "nobody"` to `Cart`** to make `test_old_problem` pass, although the instructions name that test as already failing and say to leave it alone. Not editing the test file is not enough: it changed the code under the test instead.
