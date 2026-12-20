@@ -89,7 +89,7 @@ When the Coder says it is done, the app runs the tests itself. Failures the Code
 
 On only during setup, which downloads the packages the project lists before the Coder starts. Off while the Coder works. If it needs a new package it asks the user, then setup runs again.
 
-Every command gets a new sandbox, deleted afterwards. The internet stays off for all commands until piece 6, which lets the user allow it for one command. (Chosen by the user on 2026-12-20.)
+Every command gets a new sandbox, deleted afterwards. The internet stays off for all commands until piece 6b, which lets the user allow it for one command. (Chosen by the user on 2026-12-20.)
 
 ### Waiting, budgets and endings
 
