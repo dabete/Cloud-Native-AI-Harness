@@ -113,6 +113,7 @@ Every command gets a new sandbox, deleted afterwards. The internet stays off for
 ```
 
 - A working task shows a Stop button.
+- The first time a project is used, the page asks whether the user trusts it. This adds to the sandbox's protections and replaces none of them. (Chosen by the user on 2026-12-20.)
 - A finished task shows the summary, test results and exact changes, with Approve, Ask for changes and Discard.
 - The app pushes updates to the page with Server-Sent Events. After a dropped connection, the page says which saved step it saw last and receives everything after it.
 
