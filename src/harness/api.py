@@ -2,12 +2,13 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import coder_actions
 from .database import *
-from .project_copy import Clash, CopyError, UnknownCopy, approve, make_copy, show_changes
+from .project_copy import Clash, CopyError, UnknownCopy, approve, base, changes_between, make_copy, show_changes
 from .python_project import SandboxError
 from .sandbox_client import as_text, run_command, set_up
 
@@ -39,9 +40,21 @@ def explain_refusal(request: Request, error: CopyError | SandboxError):
     return JSONResponse({"detail": str(error)}, status_code=status)
 
 
+@app.exception_handler(coder_actions.NotNow)
+def not_now(request: Request, error: coder_actions.NotNow):
+    return JSONResponse({"detail": str(error)}, status_code=409)
+
+
+@app.exception_handler(UnknownTask)
+def unknown_task(request: Request, error: UnknownTask):
+    return JSONResponse({"detail": str(error)}, status_code=404)
+
+
 def refuse_if_busy(copy_id: str):
-    if copy_is_busy(copy_id):
-        raise HTTPException(status_code=409, detail="The Coder is still working on this copy.")
+    task_id = task_for_copy(copy_id)
+    if task_id is not None:
+        raise HTTPException(status_code=409, detail=f"This copy belongs to Coder task {task_id}. "
+                                                    "Use the task's own actions.")
 
 
 @app.post("/copies")
@@ -74,11 +87,71 @@ def run_in_copy(copy_id: str, command: str = "pytest"):
     return as_text(run_command(copy_id, command))
 
 
+ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve"}  # the routes' names
+ORDER = ["needs you", "ready to review", "failed", "working", "approved", "discarded"]
+
+
 @app.post("/coder-tasks")
-def start_coder_task(prompt: str):
+def start_coder_task(prompt: str = Query(min_length=1, max_length=coder_actions.LONGEST)):
     """Give the Coder a task. It works in a new copy of the project."""
     copy_id = make_copy(PROJECT, COPIES, SOURCE)
     return {"id": add_coder_task(prompt, copy_id), "copy_id": copy_id}
+
+
+@app.get("/coder-tasks")
+def list_tasks():
+    """Every Coder task, those that need you first."""
+    tasks = [{"id": id, "prompt": prompt, "state": coder_actions.state(status)}
+             for id, prompt, status in list_coder_tasks()]
+    return sorted(tasks, key=lambda task: (ORDER.index(task["state"]) if task["state"] in ORDER else len(ORDER),
+                                           -task["id"]))
+
+
+
+@app.get("/coder-tasks/{task_id}/changes", response_class=PlainTextResponse)
+def task_changes(task_id: int):
+    """What the Coder changed, as of its last save point."""
+    coder_task = get_coder_task(task_id)
+    if coder_task is None:
+        raise HTTPException(status_code=404, detail="Coder task not found")
+    start = coder_task["base"] or base(COPIES, coder_task["copy_id"])
+    return changes_between(COPIES, coder_task["copy_id"], start, last_save_point(task_id) or start)
+
+
+@app.post("/coder-tasks/{task_id}/write")
+def write_to_coder(task_id: int, text: str = Query(min_length=1, max_length=coder_actions.LONGEST)):
+    """Answer its question, give new directions, or ask for changes."""
+    coder_actions.write(task_id, text)
+
+
+@app.post("/coder-tasks/{task_id}/stop")
+def stop_coder(task_id: int):
+    """It finishes the tool it is running, then waits for you."""
+    coder_actions.stop(task_id)
+
+
+@app.post("/coder-tasks/{task_id}/continue")
+def continue_coder(task_id: int):
+    """Carry on a paused or failed task, with a new budget."""
+    coder_actions.carry_on(task_id)
+
+
+@app.post("/coder-tasks/{task_id}/packages")
+def answer_packages(task_id: int, allow: bool, reason: str = ""):
+    """Allow or refuse the packages the Coder asked for."""
+    coder_actions.answer_packages(task_id, allow, reason)
+
+
+@app.post("/coder-tasks/{task_id}/approve")
+def approve_task(task_id: int):
+    """Bring the Coder's saved work back to your project."""
+    return coder_actions.approve_task(task_id)
+
+
+@app.post("/coder-tasks/{task_id}/discard")
+def discard_task(task_id: int):
+    """Delete the copy and its packages. The conversation stays."""
+    coder_actions.discard(task_id)
 
 
 @app.get("/coder-tasks/{task_id}")
@@ -96,7 +169,11 @@ def check_coder_task(task_id: int):
         "prompt": prompt,
         "copy_id": coder_task["copy_id"],
         "status": status,
+        "state": coder_actions.state(status),
+        "ask": coder_task["ask"],
+        "can": [ACTION_NAMES.get(name, name) for name in coder_actions.allowed(status, coder_task["ask"])],
         "outcome": coder_task["outcome"],
+
         "reason": reason,
         "summary": answers[-1] if answers and status in ("done", "failed") else None,
         "tests": {"before": coder_task["before"], "after": coder_task["after"]},

@@ -77,12 +77,12 @@ def test_sandbox_refusals_explain_themselves(api, client, monkeypatch):
     assert (response.status_code, response.json()) == (400, {"detail": "the reason"})
 
 
-BUSY = {"detail": "The Coder is still working on this copy."}
+BUSY = {"detail": "This copy belongs to Coder task 7. Use the task's own actions."}
 
 
 @pytest.fixture(autouse=True)
 def copy_is_free(api, monkeypatch):
-    monkeypatch.setattr(api, "copy_is_busy", lambda copy_id: False)
+    monkeypatch.setattr(api, "task_for_copy", lambda copy_id: None)
 
 
 def test_coder_task_gets_its_own_copy(api, client, monkeypatch):
@@ -108,10 +108,12 @@ def test_coder_task_shows_its_result(api, client, monkeypatch):
              {"role": "assistant", "content": "I fixed it."}]
     monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
     monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
-        "copy_id": "ab12cd34", "before": {"status": "failed"}, "after": {"status": "passed"}, "outcome": "finished"})
+        "copy_id": "ab12cd34", "before": {"status": "failed"}, "after": {"status": "passed"}, "outcome": "finished",
+        "ask": None})
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps)
     assert client.get("/coder-tasks/7").json() == {
-        "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "outcome": "finished", "reason": None,
+        "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "state": "ready to review",
+        "ask": None, "can": ["write", "approve", "discard"], "outcome": "finished", "reason": None,
         "summary": "I fixed it.", "tests": {"before": {"status": "failed"}, "after": {"status": "passed"}},
         "steps": steps}
     # an answer that is still being checked is not a summary yet
@@ -129,7 +131,59 @@ def test_unknown_or_old_style_task_is_not_a_coder_task(api, client, monkeypatch)
 
 @pytest.mark.parametrize("action, function", [("approve", "approve"), ("setup", "set_up"), ("run", "run_command")])
 def test_busy_copy_is_left_alone(api, client, monkeypatch, action, function):
-    monkeypatch.setattr(api, "copy_is_busy", lambda copy_id: copy_id == "ab12cd34")
+    monkeypatch.setattr(api, "task_for_copy", lambda copy_id: 7 if copy_id == "ab12cd34" else None)
+
     monkeypatch.setattr(api, function, lambda *args: pytest.fail("it ran"))
     response = client.post(f"/copies/ab12cd34/{action}")
     assert (response.status_code, response.json()) == (409, BUSY)
+
+
+@pytest.mark.parametrize("path, params, call", [
+    ("write", {"text": "Percent"}, ("write", 7, "Percent")),
+    ("stop", {}, ("stop", 7)),
+    ("continue", {}, ("carry_on", 7)),
+    ("packages", {"allow": "true"}, ("answer_packages", 7, True, "")),
+    ("packages", {"allow": "false", "reason": "big"}, ("answer_packages", 7, False, "big")),
+    ("approve", {}, ("approve_task", 7)),
+    ("discard", {}, ("discard", 7)),
+])
+def test_actions_reach_the_task(api, client, monkeypatch, path, params, call):
+    called = []
+    monkeypatch.setattr(api.coder_actions, call[0], lambda *args: called.append((call[0], *args)) or {"ok": 1})
+    assert client.post(f"/coder-tasks/7/{path}", params=params).status_code == 200
+    assert called == [call]
+
+
+def test_refused_actions_say_why(api, client, monkeypatch):
+    def refuse(task_id):
+        raise api.coder_actions.NotNow("Stop it first.")
+
+    def unknown(task_id):
+        raise api.UnknownTask("There is no Coder task with that ID.")
+
+    monkeypatch.setattr(api.coder_actions, "stop", refuse)
+    response = client.post("/coder-tasks/7/stop")
+    assert (response.status_code, response.json()) == (409, {"detail": "Stop it first."})
+    monkeypatch.setattr(api.coder_actions, "stop", unknown)
+    assert client.post("/coder-tasks/7/stop").status_code == 404
+
+
+@pytest.mark.parametrize("prompt", ["", "x" * 4001])
+def test_task_length(api, client, prompt):
+    assert client.post("/coder-tasks", params={"prompt": prompt}).status_code == 422
+
+
+def test_task_list_puts_what_needs_you_first(api, client, monkeypatch):
+    monkeypatch.setattr(api, "list_coder_tasks", lambda: [
+        (1, "a", "running"), (2, "b", "done"), (3, "c", "waiting"), (4, "d", "approved"), (5, "e", "failed"),
+        (6, "f", "waiting")])
+    listed = client.get("/coder-tasks").json()
+    assert [(t["id"], t["state"]) for t in listed] == [
+        (6, "needs you"), (3, "needs you"), (2, "ready to review"), (5, "failed"), (1, "working"), (4, "approved")]
+
+
+def test_task_changes_come_from_save_points(api, client, monkeypatch):
+    monkeypatch.setattr(api, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "base": "user"})
+    monkeypatch.setattr(api, "last_save_point", lambda task_id: "work")
+    monkeypatch.setattr(api, "changes_between", lambda copies, copy_id, old, new: f"{copy_id} {old}..{new}")
+    assert client.get("/coder-tasks/7/changes").text == "ab12cd34 user..work"

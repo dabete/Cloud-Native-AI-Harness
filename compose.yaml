@@ -20,7 +20,9 @@ services:
       environment:
         DATABASE_URL: "dbname=harness user=postgres password=postgres host=db port=5432"
         PROJECT_DIR: ${PROJECT_DIR:?Add PROJECT_DIR=C:/path/to/your/project to the .env file}
+        AI_MESSAGE_TOKENS: ${AI_MESSAGE_TOKENS:-6000}  # how much the user can write to one task depends on it
       volumes:  # only this service can reach the real project
+
         - type: bind
           source: ${PROJECT_DIR:?Add PROJECT_DIR=C:/path/to/your/project to the .env file}
           target: /project

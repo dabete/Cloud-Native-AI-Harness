@@ -234,15 +234,19 @@ def step_kinds(task_id):
         return [kind for (kind,) in rows]
 
 
-def copy_is_busy(copy_id):
+def task_for_copy(copy_id):
+    """The Coder task a copy was made for, if any."""
+    with psycopg.connect(DB_URL) as conn:
+        row = conn.execute("SELECT task_id FROM coder_tasks WHERE copy_id = %s", (copy_id,)).fetchone()
+        return row and row[0]
+
+
+def list_coder_tasks():
     with psycopg.connect(DB_URL) as conn:
         return conn.execute(
-            """
-            SELECT EXISTS (SELECT 1 FROM coder_tasks JOIN tasks ON tasks.id = task_id
-                           WHERE copy_id = %s AND status IN ('pending', 'running'))
-        """,
-            (copy_id,),
-        ).fetchone()[0]
+            "SELECT id, prompt, status FROM tasks JOIN coder_tasks ON task_id = id ORDER BY id DESC"
+        ).fetchall()
+
 
 
 def save_coder_task(task_id, pickup, before=None, after=None, outcome=None, packages=None):

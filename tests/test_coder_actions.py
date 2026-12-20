@@ -1,0 +1,279 @@
+"""The user's actions on a Coder task, with the fake world from test_coder: database, copy, sandbox and AI."""
+import threading
+import time
+from contextlib import contextmanager, suppress
+
+import pytest
+
+import harness.coder_actions as actions
+from harness.coder_actions import NotNow
+from harness.project_copy import AlreadyApproved, Clash
+from test_coder import (PASSED, Crash, add_six, answers, ask, asks_for_tools, edit, packages, tool_call,  # noqa: F401
+                        world)
+
+QUESTION = {"kind": "question", "call_id": "q", "question": "?"}
+PACKAGES = {"kind": "packages", "call_id": "p", "reason": "r", "added": ["six"], "removed": [], "digest": "pytest"}
+PAUSED = {"kind": "paused", "reason": "You stopped it"}
+STATES = [("pending", None), ("running", None), ("waiting", QUESTION), ("waiting", PACKAGES), ("waiting", PAUSED),
+          ("done", None), ("failed", None), ("approved", None), ("discarded", None)]
+ALLOWED = {  # action -> states it is allowed in
+    "write": {"waiting", "done", "failed"},
+    "stop": {"pending", "running"},
+    "carry_on": {("waiting", "paused"), "failed"},
+    "allow": {("waiting", "packages")},
+    "refuse": {("waiting", "packages")},
+    "approve_task": {"done", ("waiting", "paused")},
+    "discard": {"waiting", "done", "failed"},
+}
+RUN = {
+    "write": lambda: actions.write(1, "hello"),
+    "stop": lambda: actions.stop(1),
+    "carry_on": lambda: actions.carry_on(1),
+    "allow": lambda: actions.answer_packages(1, True),
+    "refuse": lambda: actions.answer_packages(1, False, "no"),
+    "approve_task": lambda: actions.approve_task(1),
+    "discard": lambda: actions.discard(1),
+}
+
+
+def user_fakes(w, monkeypatch):
+    """Fakes for approving and discarding. The copy's "git" remembers whether it was approved."""
+    w.approved, w.clash, w.removed = False, False, []
+
+    def approve(project, copies, copy_id, source, base=None, work=None):
+        w.maybe_crash()
+        if w.approved:
+            raise AlreadyApproved("already")
+        if w.clash and base is None:
+            w.saved_files["user"] = {"app.py": b"user\r\n"}
+            w.saved_files["merged"] = {"app.py": b"<<<<<<< refs/harness/user\r\n"}
+            raise Clash("clash", ["app.py"], "user", work, "merged")
+        w.approved = True
+        w.maybe_crash()
+        return ["app.py"]
+
+    monkeypatch.setattr(actions.project_copy, "approve", approve)
+    monkeypatch.setattr(actions.project_copy, "describe_clash", lambda copies, copy_id, clash: "- app.py: both")
+    monkeypatch.setattr(actions.project_copy, "delete_copy", lambda copies, copy_id: w.removed.append("copy"))
+    monkeypatch.setattr(actions.sandbox_client, "remove_packages", lambda copy_id: w.removed.append("packages"))
+    monkeypatch.setattr(actions, "package_list", lambda copy: w.package_list())
+    return w
+
+
+@pytest.fixture
+def user(world, monkeypatch):
+    return user_fakes(world([asks_for_tools(edit("1", "a - b", "a + b")), answers("Done")]), monkeypatch)
+
+
+
+def put(w, status, ask=None):
+    w.status, w.task["ask"] = status, ask
+
+
+def where(status, ask):
+    return {status, (status, ask and ask["kind"])}
+
+
+@pytest.mark.parametrize("action", RUN)
+@pytest.mark.parametrize("status, ask", STATES)
+def test_every_action_in_every_state(user, action, status, ask):
+    user.finish()
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [
+        tool_call(ask["call_id"], "ask_user" if ask["kind"] == "question" else "ask_for_packages", {})]}
+        if ask and ask["kind"] != "paused" else {"role": "assistant", "content": "x"},
+        "tokens": 1, "save_point": None, "finish_reason": "stop"})
+    put(user, status, ask)
+    before = (user.status, dict(user.task), len(user.steps))
+    if where(status, ask) & ALLOWED[action]:
+        RUN[action]()
+        assert (user.status, dict(user.task), len(user.steps)) != before
+    else:
+        with pytest.raises(NotNow):
+            RUN[action]()
+        assert (user.status, dict(user.task), len(user.steps)) == before
+
+
+def test_can_lists_exactly_what_is_allowed():
+    for status, ask in STATES:
+        expected = sorted(name for name, allowed in ALLOWED.items() if where(status, ask) & allowed)
+        assert sorted(actions.allowed(status, ask)) == expected, (status, ask)
+
+
+def test_second_click_is_refused(user):
+    user.finish()
+    actions.approve_task(1)
+    with pytest.raises(NotNow):
+        actions.approve_task(1)
+    put(user, "done")
+    actions.write(1, "more")
+    with pytest.raises(NotNow):
+        actions.write(1, "more")
+
+
+def test_write_after_a_half_done_batch_answers_every_call(user):
+    """A task that failed, or was stopped while queued, partway through a batch of tools."""
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [
+        tool_call("a", "read_file", {"name": "app.py"}), tool_call("b", "run_command", {"command": "x"})]},
+        "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    user.steps.append({"kind": "tool_result", "content": {"role": "tool", "tool_call_id": "a", "name": "read_file",
+                                                          "content": "ok"}, "tokens": None, "save_point": None})
+    put(user, "failed")
+    actions.write(1, "carry on differently")
+    assert [m.get("tool_call_id") or m["role"] for m in user.messages()] == ["assistant", "a", "b", "user"]
+    assert user.messages()[2]["content"] == actions.UNANSWERED
+
+
+def test_stop_while_queued_pauses_at_once(user):
+    put(user, "pending")
+    actions.stop(1)
+    assert user.status == "waiting" and user.task["ask"] == PAUSED and not user.task["stop"]
+    put(user, "running")
+    actions.stop(1)
+    assert user.status == "running" and user.task["stop"]
+
+
+def test_words_allowance(user, monkeypatch):
+    monkeypatch.setattr(actions, "MESSAGE_TOKENS", 3000)  # an allowance of 1,200 tokens
+    user.finish()
+    put(user, "done")
+    with pytest.raises(NotNow, match="start a new task"):
+        actions.write(1, "x" * 3700)
+    actions.write(1, "x" * 3400)
+
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [ask("q")]},
+                       "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    put(user, "waiting", QUESTION)
+    with pytest.raises(NotNow, match="start a new task"):
+        actions.write(1, "y" * 301)
+    actions.write(1, "y" * 300)  # a short answer is always taken
+    assert user.messages()[-1] == {"role": "tool", "tool_call_id": "q", "name": "ask_user", "content": "y" * 300}
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 4001])
+def test_message_length(user, text):
+    put(user, "done")
+    with pytest.raises(NotNow, match="1 to 4,000"):
+        actions.write(1, text)
+
+
+def test_allow_refused_if_the_list_changed(user):
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [packages("p")]},
+                       "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    put(user, "waiting", {**PACKAGES, "digest": "pytest six"})
+    with pytest.raises(NotNow, match="changed"):
+        actions.answer_packages(1, True)
+
+
+def test_refused_packages_tell_the_coder_why(user):
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [packages("p")]},
+                       "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    put(user, "waiting", PACKAGES)
+    actions.answer_packages(1, False, "Too big")
+    assert user.messages()[-1]["content"] == "The user did not allow the packages. Their reason: Too big"
+    assert user.status == "pending" and user.task["since_step"] == 0  # no new budget
+
+
+def test_approve_then_the_packages_go(user):
+    user.finish()
+    assert actions.approve_task(1) == {"changed": ["app.py"], "note": None}
+    assert user.status == "approved" and user.removed == ["packages"]
+
+
+def test_uv_lock_reminder(user):
+    user.finish()
+    user.task["packages"] = {"entries": ["six", "uv.lock 123"], "digest": "b", "original": "a", "ready": True}
+    assert "uv lock" in actions.approve_task(1)["note"]
+
+
+def test_discard(user):
+    user.finish()
+    actions.discard(1)
+    assert user.status == "discarded" and user.removed == ["packages", "copy"]
+
+
+def test_two_tabs_one_wins(user, monkeypatch):
+    """With the real database the second waits for the first; here a lock plays that part."""
+    user.finish()
+    real, lock = user.locked, threading.Lock()
+
+    @contextmanager
+    def one_at_a_time(task_id, pickup=None):
+        with lock, real(task_id, pickup) as task:
+            time.sleep(0.05)
+            yield task
+
+    monkeypatch.setattr(actions.db, "locked_task", one_at_a_time)
+    results = []
+
+    def click(action):
+        try:
+            action()
+            results.append("ok")
+        except NotNow:
+            results.append("refused")
+
+    tabs = [threading.Thread(target=click, args=(a,)) for a in (lambda: actions.approve_task(1),
+                                                                lambda: actions.write(1, "change it"))]
+    for tab in tabs:
+        tab.start()
+    for tab in tabs:
+        tab.join()
+    assert sorted(results) == ["ok", "refused"]
+
+
+CONVERSATION = [
+    asks_for_tools(ask("1")),
+    asks_for_tools(edit("2", "a - b", "a + b")
+, tool_call("3", "run_command", {"command": "x"}),
+                   tool_call("4", "write_file", {"name": "n.py", "content": "n"})),
+    asks_for_tools(add_six("5"), packages("6")),
+    answers("Done"),
+    asks_for_tools(tool_call("7", "write_file", {"name": "app.py", "content": "both"})),
+    answers("Fixed both"),
+]
+
+
+def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
+    # after a crash the user clicks again; if the first click was saved, the second is refused
+    def answer(w):
+        with suppress(NotNow):
+            actions.write(1, "Percentage")
+        w.stop_after = "3"
+
+    def carry_on(w):
+        w.stop_after = None
+        with suppress(NotNow):
+            actions.carry_on(1)
+
+    def allow(w):
+        with suppress(NotNow):
+            actions.answer_packages(1, True)
+
+
+    def approve(w):
+        result = actions.approve_task(1)
+        assert result == {"clash": ["app.py"]}
+
+    def finish(name, crash_at=None):
+        w = user_fakes(world(CONVERSATION, name=name), monkeypatch)
+        w.clash = True
+        w.finish(crash_at=crash_at, actions=[answer, carry_on, allow], until="done")
+        try:
+            approve(w)
+        except Crash:
+            try:
+                approve(w)
+            except NotNow:
+                pass  # the first click was saved just before the crash
+
+        w.finish(crash_at=None)
+        assert actions.approve_task(1) == {"changed": ["app.py"], "note": None}
+        return w
+
+    first = finish("first")
+    assert [s["kind"] for s in first.steps].count("clash") == 1 and first.status == "approved"
+    assert first.task["base"] == "user" and first.task["before"]["status"] == "passed"
+    for point in range(1, first.points + 1):
+
+        crashed = finish(f"crash{point}", crash_at=point)
+        assert crashed.messages() == first.messages() and crashed.status == "approved", point

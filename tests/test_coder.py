@@ -172,7 +172,8 @@ class World:
         assert pickup in (None, self.pickup)
         state = {**json.loads(json.dumps(self.task)), "status": self.status}
         steps = []
-        locked = SimpleNamespace(**state, pickups=self.pickup, kinds=[s["kind"] for s in self.steps],
+        locked = SimpleNamespace(**state, prompt="Make it add.", pickups=self.pickup,
+                                 kinds=[s["kind"] for s in self.steps],
                                  messages=self.messages(),
                                  save_point=next((s["save_point"] for s in reversed(self.steps) if s["save_point"]), None))
 
@@ -180,6 +181,8 @@ class World:
             steps.append(json.loads(json.dumps({"kind": kind, "content": content, "tokens": None,
                                                 "save_point": save_point, "finish_reason": None})))
             locked.kinds.append(kind)
+            locked.messages.append(content)
+
 
         def change(**columns):
             state.update(columns)
