@@ -21,10 +21,25 @@ def check_budget_violated(budget, include_tool_calls=True):
     return (constraints_violated, issues)
 
 
+STOPPED = "Not run: the user stopped the task"
+
+
+class NeedsUser(Exception):
+    """Raised by a tool that must wait for the user. args[0] is what to save about the wait."""
+
+
 class BasicTools:
     """What the loop asks of a set of tools. The Coder has its own."""
 
     schemas = tools
+
+    def in_order(self, calls: list[dict]) -> list[dict]:
+        """The order to run one reply's tool calls in."""
+        return calls
+
+    def stopped(self) -> bool:
+        """Checked before each AI request and each tool. True ends the run."""
+        return False
 
     def messages_to_send(self, messages: list[dict]) -> list[dict]:
         return messages
@@ -36,8 +51,8 @@ class BasicTools:
         """Called after each tool, before its step is saved. The ID is saved with the step."""
         return None
 
-    def review(self, messages: list[dict]) -> str | None:
-        """The model gave its answer. None accepts it; text goes back to the model as a user message."""
+    def review(self, messages: list[dict]) -> tuple[str, str] | None:
+        """The model gave its answer. None accepts it; (step kind, text) goes back as a user message."""
         return None
 
 
@@ -59,7 +74,7 @@ def run_task(
     budget.restore(*spent)
     logger.start_run()
 
-    def save(kind, content, tokens=None, save_point=None):
+    def save(kind, content, tokens=None, save_point=None, finish_reason=None):
         nonlocal step_number
         step_number += 1
         add_step(
@@ -71,6 +86,7 @@ def run_task(
             pickup=pickup,
             save_point=save_point,
             seconds=budget.return_elapsed_time(),
+            **({"finish_reason": finish_reason} if finish_reason else {}),
         )
 
     # inner loop makes tool calls
@@ -89,6 +105,9 @@ def run_task(
             if constraints_violated:
                 logger.log(LogKind.STOP, budget, reason=issues)
                 break
+            if toolset.stopped():
+                logger.log(LogKind.STOP, budget, reason="stopped by the user")
+                break
 
             budget.increment_llm_calls()
             response = client.ask(toolset.messages_to_send(messages), toolset.schemas)
@@ -106,26 +125,31 @@ def run_task(
                 tokens=response.tokens,
                 finish_reason=response.finish_reason,
             )
-            save("model_reply", reply, tokens=response.tokens)
+            save("model_reply", reply, tokens=response.tokens, finish_reason=response.finish_reason)
             messages.append(reply)
 
         if not reply.get("tool_calls"):
             feedback = toolset.review(messages)
             if feedback is not None:
-                messages.append({"role": "user", "content": feedback})
-                save("test_feedback", messages[-1])
+                kind, text = feedback
+                messages.append({"role": "user", "content": text})
+                save(kind, messages[-1])
                 continue
             logger.log(LogKind.STOP, budget, reason="done")
             break
 
         # check once per batch: every tool call must get a result or the API rejects the history
         (constraints_violated, issues) = check_budget_violated(budget)
-        for tool_call in reply["tool_calls"]:
+        stopped = False
+        for tool_call in toolset.in_order(reply["tool_calls"]):
             if fetch_saved_result(task_id, tool_call["id"]) is not None:
                 continue  # already ran before a crash, and resume put it back in messages
             save_point = None
+            stopped = stopped or toolset.stopped()
             if constraints_violated:
                 content = "Not run: budget exceeded"
+            elif stopped:
+                content = STOPPED
             else:
                 budget.increment_tool_calls()
                 content = toolset.execute(tool_call)
@@ -149,9 +173,10 @@ def run_task(
             )
             save("tool_result", messages[-1], save_point=save_point)  # whole message so resume can rebuild it
 
-        if constraints_violated:
-            logger.log(LogKind.STOP, budget, reason=issues)
+        if constraints_violated or stopped:
+            logger.log(LogKind.STOP, budget, reason=issues or "stopped by the user")
             break
+
 
     return reply
 

@@ -236,7 +236,8 @@ class Recording(conversation.BasicTools):
 
     def review(self, messages):
         self.reviews += 1
-        return "the tests failed" if self.reviews == 1 else None
+        return ("test_feedback", "the tests failed") if self.reviews == 1 else None
+
 
 
 def test_refused_answer_goes_back_as_a_user_message(tmp_path, saved_steps):
@@ -350,3 +351,62 @@ def test_failed_coder_task_is_put_back_first(statuses, monkeypatch):
     run_claimed(pickup=2)
     run_claimed(pickup=6)
     assert [s[0] for s in statuses] == ["put back", "failed", "put back", "failed"]
+
+
+class Asking(conversation.BasicTools):
+    """Runs ask_user last, and stops when told to."""
+
+    def __init__(self, stop_after=None):
+        self.ran, self.stop_after = [], stop_after
+
+    def in_order(self, calls):
+        return sorted(calls, key=lambda call: call["function"]["name"] == "ask_user")
+
+    def stopped(self):
+        return self.stop_after is not None and len(self.ran) >= self.stop_after
+
+    def execute(self, tool_call):
+        if tool_call["function"]["name"] == "ask_user":
+            raise conversation.NeedsUser({"kind": "question", "call_id": tool_call["id"]})
+        self.ran.append(tool_call["id"])
+        return "ok"
+
+
+def test_question_runs_after_the_other_tools(tmp_path, saved_steps):
+    client = FakeClient([asks_for_tools(tool_call("q", "ask_user", {"question": "?"}),
+                                        tool_call("a", "add", {}), tool_call("b", "add", {}))])
+    messages, toolset = [{"role": "user", "content": "x"}], Asking()
+    with pytest.raises(conversation.NeedsUser) as asked:
+        run_task(messages, client, make_budget(), Logger(tmp_path / "run.jsonl"), 1, toolset=toolset)
+    assert asked.value.args[0] == {"kind": "question", "call_id": "q"}
+    assert [m["tool_call_id"] for m in tool_results(messages)] == ["a", "b"] and toolset.ran == ["a", "b"]
+
+
+def test_stop_between_tools(tmp_path, saved_steps):
+    client = FakeClient([asks_for_tools(*[tool_call(c, "add", {}) for c in "abc"])])
+    messages = [{"role": "user", "content": "x"}]
+    run_task(messages, client, make_budget(), Logger(tmp_path / "run.jsonl"), 1, toolset=Asking(stop_after=1))
+    assert [m["content"] for m in tool_results(messages)] == ["ok", conversation.STOPPED, conversation.STOPPED]
+    assert len(client.requests) == 1
+
+
+def test_stop_before_asking_the_ai(tmp_path, saved_steps):
+    client = FakeClient([])
+    run_task([{"role": "user", "content": "x"}], client, make_budget(), Logger(tmp_path / "run.jsonl"), 1,
+             toolset=Asking(stop_after=0))
+    assert client.requests == [] and saved_steps == []
+
+
+def test_review_kind_and_finish_reason_are_saved(tmp_path, saved_steps, monkeypatch):
+    kinds = []
+    monkeypatch.setattr(conversation, "add_step", lambda task_id, step_number, kind, content, tokens, **extra:
+                        kinds.append((kind, extra.get("finish_reason"))))
+
+    class CutOff(conversation.BasicTools):
+        def review(self, messages):
+            return ("cut_off", "shorter please") if len(kinds) == 1 else None
+
+    cut = Reply({"role": "assistant", "content": "Half"}, tokens=10, finish_reason="length")
+    run_task([{"role": "user", "content": "x"}], FakeClient([cut, answers("Whole")]), make_budget(),
+             Logger(tmp_path / "run.jsonl"), 1, toolset=CutOff())
+    assert kinds == [("model_reply", "length"), ("cut_off", None), ("model_reply", "stop")]

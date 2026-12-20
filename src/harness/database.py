@@ -1,4 +1,6 @@
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -23,6 +25,10 @@ def storable(value):
 
 class LostTask(Exception):
     """Another worker has picked up this task, so this one must stop."""
+
+
+class UnknownTask(Exception):
+    """There is no Coder task with that ID."""
 
 
 def _check_still_ours(cur, task_id, pickup):
@@ -86,6 +92,27 @@ def create_tables():
                 )
             """)
 
+            cur.execute("""
+                ALTER TABLE coder_tasks
+                    ADD COLUMN IF NOT EXISTS ask jsonb,
+                    ADD COLUMN IF NOT EXISTS stop boolean NOT NULL DEFAULT false,
+                    ADD COLUMN IF NOT EXISTS base text,
+                    ADD COLUMN IF NOT EXISTS packages jsonb,
+                    ADD COLUMN IF NOT EXISTS since_step integer NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS crashes_from integer NOT NULL DEFAULT 0
+            """)
+            cur.execute("ALTER TABLE steps ADD COLUMN IF NOT EXISTS finish_reason text")
+            # Tasks from before pausing existed ended as done; they are paused ones. Nothing new ends like this.
+            cur.execute("""
+                UPDATE tasks SET status = 'waiting' FROM coder_tasks
+                WHERE tasks.id = coder_tasks.task_id AND status = 'done'
+                      AND outcome IN ('out of budget', 'AI limit reached')
+            """)
+            cur.execute("""
+                UPDATE coder_tasks SET ask = jsonb_build_object('kind', 'paused', 'reason', outcome)
+                FROM tasks WHERE tasks.id = task_id AND status = 'waiting' AND ask IS NULL
+            """)
+
 
 # is connecting to the database each time the most efficient solution out there?
 def add_task(prompt, status):
@@ -111,12 +138,100 @@ def add_coder_task(prompt, copy_id):
         return task_id
 
 
+CODER_COLUMNS = ("copy_id", "before", "after", "outcome", "ask", "stop", "base", "packages", "since_step",
+                 "crashes_from")
+JSON_COLUMNS = ("before", "after", "ask", "packages")
+
+
 def get_coder_task(task_id):
     with psycopg.connect(DB_URL) as conn:
         row = conn.execute(
-            "SELECT copy_id, before, after, outcome FROM coder_tasks WHERE task_id = %s", (task_id,)
+            f"SELECT {', '.join(CODER_COLUMNS)} FROM coder_tasks WHERE task_id = %s", (task_id,)
         ).fetchone()
-        return row and dict(zip(("copy_id", "before", "after", "outcome"), row))
+        return row and dict(zip(CODER_COLUMNS, row))
+
+
+class LockedTask:
+    """A Coder task whose rows stay locked until the `with` block ends. Changes are saved together then."""
+
+    def __init__(self, cur, task_id, status, prompt, pickups, coder, steps):
+        self._cur, self.task_id = cur, task_id
+        self.status, self.prompt, self.pickups = status, prompt, pickups
+        for name, value in coder.items():
+            setattr(self, name, value)
+        self.kinds = [kind for kind, _, _ in steps]
+        self.messages = [content for _, content, _ in steps]
+        self.save_point = next((point for _, _, point in reversed(steps) if point), None)
+
+    def add_step(self, kind, content, save_point=None):
+        self._cur.execute(
+            "INSERT INTO steps (task_id, step_number, kind, content, save_point) VALUES (%s, %s, %s, %s, %s)",
+            (self.task_id, len(self.kinds) + 1, kind, Jsonb(storable(content)), save_point),
+        )
+        self.kinds.append(kind)
+        self.messages.append(content)
+        self.save_point = save_point or self.save_point
+
+    def change(self, **columns):
+        """status and reason are the task's; the rest are coder_tasks columns. None saves NULL."""
+        for table, names, key in (("tasks", ("status", "reason"), "id"), ("coder_tasks", CODER_COLUMNS, "task_id")):
+            values = {name: value for name, value in columns.items() if name in names}
+            if values:
+                assignments = ", ".join(f"{name} = %s" for name in values)
+                self._cur.execute(
+                    f"UPDATE {table} SET {assignments} WHERE {key} = %s",
+                    [Jsonb(storable(v)) if n in JSON_COLUMNS and v is not None else storable(v)
+                     for n, v in values.items()] + [self.task_id],
+                )
+        unknown = set(columns) - {"status", "reason", *CODER_COLUMNS}
+        assert not unknown, unknown
+        for name, value in columns.items():
+            setattr(self, name, value)
+
+
+@contextmanager
+def locked_task(task_id, pickup=None) -> Iterator[LockedTask]:
+    """Lock a Coder task. Everything changed inside the block is saved at its end, or nothing if it raises."""
+    with psycopg.connect(DB_URL) as conn:
+        with conn.cursor() as cur:
+            _check_still_ours(cur, task_id, pickup)
+            row = cur.execute(
+                f"""
+                SELECT tasks.status, tasks.prompt, tasks.pickups, {', '.join('c.' + n for n in CODER_COLUMNS)}
+                FROM tasks JOIN coder_tasks c ON c.task_id = tasks.id WHERE tasks.id = %s FOR UPDATE
+            """,
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                raise UnknownTask("There is no Coder task with that ID.")
+            steps = cur.execute(
+                "SELECT kind, content, save_point FROM steps WHERE task_id = %s ORDER BY step_number", (task_id,)
+            ).fetchall()
+            yield LockedTask(cur, task_id, *row[:3], dict(zip(CODER_COLUMNS, row[3:])), steps)
+
+
+def stop_requested(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        row = conn.execute("SELECT stop FROM coder_tasks WHERE task_id = %s", (task_id,)).fetchone()
+        return bool(row and row[0])
+
+
+def last_finish_reason(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        row = conn.execute(
+            """
+            SELECT finish_reason FROM steps WHERE task_id = %s AND kind = 'model_reply'
+            ORDER BY step_number DESC LIMIT 1
+        """,
+            (task_id,),
+        ).fetchone()
+        return row and row[0]
+
+
+def step_kinds(task_id):
+    with psycopg.connect(DB_URL) as conn:
+        rows = conn.execute("SELECT kind FROM steps WHERE task_id = %s ORDER BY step_number", (task_id,))
+        return [kind for (kind,) in rows]
 
 
 def copy_is_busy(copy_id):
@@ -164,7 +279,8 @@ def claim_task():
             return cur.fetchone()
 
 
-def add_step(task_id, step_number, kind, content, tokens, pickup=None, save_point=None, seconds=None):
+def add_step(task_id, step_number, kind, content, tokens, pickup=None, save_point=None, seconds=None,
+             finish_reason=None):
 
     with psycopg.connect(DB_URL) as conn:
         # open a cursor to perform database operations
@@ -172,10 +288,10 @@ def add_step(task_id, step_number, kind, content, tokens, pickup=None, save_poin
             _check_still_ours(cur, task_id, pickup)
             cur.execute(
                 """
-                INSERT INTO steps (task_id, step_number, kind, content, tokens, save_point, seconds)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO steps (task_id, step_number, kind, content, tokens, save_point, seconds, finish_reason)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
-                (task_id, step_number, kind, Jsonb(storable(content)), tokens, save_point, seconds),
+                (task_id, step_number, kind, Jsonb(storable(content)), tokens, save_point, seconds, finish_reason),
             )
 
 
@@ -212,15 +328,17 @@ def update_task_status(task_id, status, pickup=None, reason=None):
 
 
 def spent(task_id):
-    """What the saved steps used: AI requests, tokens and seconds of work."""
+    """What the steps since the last new budget used: AI requests, tokens and seconds of work."""
     with psycopg.connect(DB_URL) as conn:
         return conn.execute(
             """
             SELECT count(*) FILTER (WHERE kind = 'model_reply'),
                    coalesce(sum(tokens), 0), coalesce(max(seconds), 0)
             FROM steps WHERE task_id = %s
+                AND step_number > coalesce((SELECT since_step FROM coder_tasks WHERE task_id = %s), 0)
         """,
-            (task_id,),
+            (task_id, task_id),
+
         ).fetchone()
 
 

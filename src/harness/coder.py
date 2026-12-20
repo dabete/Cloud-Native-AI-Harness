@@ -120,8 +120,9 @@ class CoderTools(BasicTools):
         new = [name for name in after["failing"] if name not in self._before["failing"]]
         problem = "These tests fail and did not before: " + ", ".join(new) if new else (
             after["reason"] or "The tests no longer run to the end.")
-        return (f"I ran the tests after your answer. {problem}\nFix the cause, then answer again.\n\n"
+        return ("test_feedback", f"I ran the tests after your answer. {problem}\nFix the cause, then answer again.\n\n"
                 f"{after['output'][-3000:]}")
+
 
 
 def _first_test_run(copy_id: str) -> TestRun:

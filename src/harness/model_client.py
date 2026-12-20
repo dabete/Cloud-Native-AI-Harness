@@ -65,6 +65,9 @@ class OpenAICompatibleClient:
         # the loop treats a known ID as already done, so a reused ID must be replaced
         used = {c["id"] for m in messages for c in m.get("tool_calls") or []}
         message["role"] = "assistant"  # some servers leave it out
+        if not message.get("tool_calls"):
+            message["content"] = message.get("content") or ""  # an empty reply is refused when sent back
+
         for call in message.get("tool_calls", []):
             call["function"]["arguments"] = call["function"].get("arguments") or "{}"
             if not call.get("id") or call["id"] in used:

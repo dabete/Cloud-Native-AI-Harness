@@ -137,7 +137,8 @@ class World:
     def messages(self):
         return [step["content"] for step in self.steps]
 
-    def add_step(self, task_id, step_number, kind, content, tokens, pickup, save_point, seconds):
+    def add_step(self, task_id, step_number, kind, content, tokens, pickup, save_point, seconds, finish_reason=None):
+
         assert step_number == len(self.steps) + 1 and pickup == self.pickup
         self.steps.append(json.loads(json.dumps(
             {"kind": kind, "content": content, "tokens": tokens, "save_point": save_point})))

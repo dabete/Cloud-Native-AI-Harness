@@ -132,3 +132,7 @@ def test_shorter_waits_are_waited_out(monkeypatch):
     reply = make_client(rate_limited(300), completion({"content": "hi"}))
     assert reply.ask([], []).message["content"] == "hi"
     assert slept == [300.0]
+
+
+def test_reply_with_nothing_gets_empty_content():
+    assert make_client(completion({"content": None})).ask([], []).message == {"role": "assistant", "content": ""}
