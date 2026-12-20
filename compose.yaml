@@ -27,9 +27,12 @@ services:
           bind:
             create_host_path: false  # a typing mistake is an error, except on Docker Desktop for Windows, which creates the folder
         - copies:/copies
+      networks: [default, sandbox]
       depends_on:
         db:
           condition: service_healthy
+        sandbox:
+          condition: service_started
 
 
   worker:
@@ -40,16 +43,35 @@ services:
         DATABASE_URL: "dbname=harness user=postgres password=postgres host=db port=5432"
         DURABLE: ${DURABLE:-1}  # 0 only for the crash benchmark's comparison run
       volumes:
-        - /var/run/docker.sock:/var/run/docker.sock
         - workspace:/app/workspace  # shared, so a resumed task still sees files written before the crash
+      networks: [default, sandbox]
       deploy:
         replicas: 3
       restart: unless-stopped
       depends_on:
         db:
           condition: service_healthy
+        sandbox:
+          condition: service_started
+
+  sandbox:
+      build: .
+      command: ["uv", "run", "--no-sync", "fastapi", "run", "src/harness/sandbox_service.py"]
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock  # controls the whole computer, so only this service gets it
+        - copies:/copies:ro
+        - envs:/envs
+      networks: [sandbox]  # not the database's
+      restart: unless-stopped
+
+networks:
+  sandbox:
+    internal: true
 
 volumes:
   pgdata:
   workspace:
   copies:
+    name: harness_copies  # sandbox.py uses these two names
+  envs:
+    name: harness_envs

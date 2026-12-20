@@ -73,6 +73,11 @@ The same page can copy your project (`POST /copies`), show what changed in the c
 changes, which puts them in your real project uncommitted. If you and the copy changed the same lines,
 nothing is applied. The agent does not edit copies yet.
 
+It can also run a Python project's tests in a copy. First set the copy up (`POST /copies/{id}/setup`),
+which downloads the packages listed in `pyproject.toml` or `requirements.txt`. Then run a command such as
+`pytest` (`POST /copies/{id}/run`). Commands have no internet, 2 GB of memory and 5 minutes. The project
+must list `pytest` itself, and packages published only as source code cannot be installed.
+
 ## Results
 
 Measured on a laptop with Docker Desktop, using Groq's free tier (`openai/gpt-oss-20b`,
@@ -118,19 +123,19 @@ Going from 2 to 4 workers changes nothing because the workers hit Groq's free-ti
 during the 4-worker run they waited on it about 40 times. With a higher rate limit, more workers
 would keep helping.
 
-## Security trade-off: the Docker socket
+## Security: who can control Docker
 
-Workers run inside containers, but `run_python` needs to start a new sandbox container
-for every piece of code. To allow that, `compose.yaml` shares the Docker socket
-(`/var/run/docker.sock`) with the workers.
+Starting a sandbox needs the Docker socket (`/var/run/docker.sock`), which gives full control of Docker
+and, through it, of the host machine. Only the small `sandbox` service has it. Workers and the API ask
+that service to do one of three things: set up a copy, run a command in a copy, or run a Python snippet.
+They send only a copy ID and the command or code. The service chooses the image, folders, limits and
+network. It has no published port and cannot reach the database.
 
-The socket gives full control of Docker, and through Docker, of the host machine.
-If someone took control of a worker, they could do anything Docker can do.
+What limits a sandbox:
+- Every command gets a new container, deleted afterwards, with no network and no extra Linux privileges.
+- A command in a copy can change that copy's files, but not its `.git` or its installed packages.
+- Setup has internet, so it runs no code from packages or the project: it installs only ready-built
+  packages, from a clean list the service writes. This matters because a container with internet can
+  reach apps on your own computer, including this one.
 
-What limits the risk:
-- The model's code never runs in the worker. It runs in a separate sandbox container
-  that does not get the socket.
-- Sandboxes have no network, 256 MB of memory, 1 CPU, and are stopped after 10 seconds.
-
-What it does not cover: a bug or compromise in the worker itself. A safer design would
-move sandbox creation into a small separate service that is the only thing with the socket.
+What it does not cover: a flaw in the sandbox service itself, in uv or in Docker. Disk space is not limited.
