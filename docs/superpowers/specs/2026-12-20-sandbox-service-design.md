@@ -1,6 +1,6 @@
 # Sandbox service: design
 
-**Status: waiting for the user's approval.**
+**Status: approved by the user on 2026-12-20.** The clean package list under "Setup" was added afterwards, to make the approved ready-built rule hold.
 
 Piece 4 of `docs/superpowers/plans/roadmap.md`, branch `feat/sandbox-service`. It builds the sandbox parts of "Where it runs" and "Sandbox internet" from `2026-12-17-agent-library-design.md`.
 
@@ -35,7 +35,7 @@ On the `/docs` page:
 **Setup.**
 - Uses `pyproject.toml`, with `uv.lock` if there is one, when it has a `[project]` section. Otherwise uses `requirements.txt`, plus any other `requirements*.txt` beside it. Any other project is refused with a clear message.
 - For `pyproject.toml`, also installs the `dev` group and extras named `dev`, `test` or `tests`.
-- Sees only those files, never the code. The service refuses them if they are shortcuts (symlinks).
+- Never sees the code, or the project's own files as they are. The service writes a clean list holding only names, versions and the Python version, because settings in the original files can switch off the next rule. Anything else in `requirements.txt` is refused, naming the line. `uv.lock` is passed on as it is, which is safe. Files that are shortcuts (symlinks) are refused.
 - Installs only ready-built packages (wheels), so no package's own code runs while the internet is on. See "Learned" for why this matters.
 - Downloads the Python version the project asks for, if the image has a different one.
 - Keeps the packages in a new `envs` Docker volume, one folder per copy, marked ready only at the end. A setup that fails or crashes is simply run again. Running a command before setup gives a clear message.
@@ -57,6 +57,7 @@ On the `/docs` page:
 The Coder using any of this, allowing internet, asking for a new package, deleting old package folders, sharing downloads between copies, and languages other than Python.
 
 **Known limits**
+- A `pyproject.toml` that takes packages from special places (`[tool.uv]` sources or indexes) needs a `uv.lock`.
 - Packages published only as source code, private packages, and packages from git or a local folder cannot be installed.
 - Dependencies worked out by a project's own build code (`dynamic` dependencies) are not supported.
 - Tests that need a database, a system program, a website, or the project itself installed (such as its own command-line program) will fail.
@@ -73,4 +74,6 @@ The Coder using any of this, allowing internet, asking for a new package, deleti
 - Setup with wheels only, seeing only `pyproject.toml`, took 3 seconds. Tests for a project with a `src` folder then passed with the internet off.
 - With the limits above, a command could edit files but could not write to, delete or move `.git`, or change the packages.
 - **A container with internet on can reach ports published on the computer's `127.0.0.1`**, through Docker Desktop, and can claim to be `localhost`. Package code running during setup could therefore have approved changes or opened the database. Wheels only prevents this.
+- **The project's own files could switch wheels only off**, with `--no-binary` or `-e` in `requirements.txt`, or `[tool.uv]` settings in `pyproject.toml`. Two of those ran test code. With a clean list, everything tried was refused, including through `uv.lock`.
+- A ready-built package can still run code when Python next starts. So setup installs everything in one step into an empty folder, and never starts that Python afterwards.
 - **For piece 6:** a command allowed to use the internet would have that same access. Close it before building the permission.
