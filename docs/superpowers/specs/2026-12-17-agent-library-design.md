@@ -83,6 +83,8 @@ List files, read file, search, edit file, write file, delete file, ask the user,
 
 It asks the user only when the answer would change the result.
 
+When the Coder says it is done, the app runs the tests itself. Failures the Coder caused go back to it, up to 2 times, and the user always sees the real result. The tests also run once before it starts, to tell its failures from older ones. (Chosen by the user on 2026-12-20.)
+
 ### Sandbox internet
 
 On only during setup, which downloads the packages the project lists before the Coder starts. Off while the Coder works. If it needs a new package it asks the user, then setup runs again.
