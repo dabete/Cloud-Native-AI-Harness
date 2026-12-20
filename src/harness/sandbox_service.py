@@ -1,4 +1,4 @@
-"""The only program with the Docker socket. It accepts three narrow requests and chooses everything else itself."""
+"""The only program with the Docker socket. It accepts four narrow requests and chooses everything else itself."""
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .python_project import SandboxError
-from .sandbox import Result, remove_leftovers, run_command, run_python, set_up
+from .sandbox import Result, remove_leftovers, run_command, run_python, set_up, stop
 
 
 @asynccontextmanager
@@ -18,7 +18,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 
-class SetupRequest(BaseModel):
+class CopyRequest(BaseModel):
     copy_id: str
 
 
@@ -37,13 +37,18 @@ def sandbox_error(request: Request, error: SandboxError):
 
 
 @app.post("/setup")
-def setup(request: SetupRequest) -> Result:
+def setup(request: CopyRequest) -> Result:
     return set_up(request.copy_id)
 
 
 @app.post("/run")
 def run(request: RunRequest) -> Result:
     return run_command(request.copy_id, request.command)
+
+
+@app.post("/stop")
+def stop_command(request: CopyRequest):
+    stop(request.copy_id)
 
 
 @app.post("/python")

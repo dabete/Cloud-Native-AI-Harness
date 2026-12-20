@@ -22,6 +22,10 @@ class SandboxError(Exception):
     """The message is shown to the user."""
 
 
+class SandboxUnavailable(SandboxError):
+    """The sandbox service itself is down or failing, so this says nothing about the project."""
+
+
 def _read(path: Path) -> bytes | None:
     if path.is_symlink():
         raise SandboxError(f"{path.name} is a shortcut (symlink) to another file, so it was not read.")

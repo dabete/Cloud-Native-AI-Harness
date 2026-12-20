@@ -192,6 +192,14 @@ def run_command(copy_id: str, command: str) -> Result:
     return _finish(copy_id, container, COMMAND_MINUTES, offline=True)
 
 
+def stop(copy_id: str) -> None:
+    """Stop any command still running in the copy."""
+    _check_copy(copy_id)
+    client = docker.from_env()
+    with _starting:
+        _remove_old(client, copy_id)
+
+
 def remove_leftovers() -> None:
     """Remove sandboxes left running when the service last stopped."""
     for container in docker.from_env().containers.list(all=True, filters={"label": LABEL}):

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from .python_project import SandboxError
+from .python_project import SandboxError, SandboxUnavailable
 
 if TYPE_CHECKING:
     from .sandbox import Result
@@ -17,11 +17,11 @@ def _ask(path: str, minutes: int, **body):
     try:
         response = _http.post(path, json=body, timeout=minutes * 60)
     except httpx.TransportError:
-        raise SandboxError("Could not reach the sandbox service. Is it running?") from None
+        raise SandboxUnavailable("Could not reach the sandbox service. Is it running?") from None
     if response.status_code == 400:
         raise SandboxError(response.json()["detail"])
     if response.status_code != 200:
-        raise SandboxError("The sandbox service failed. Its log says why.")
+        raise SandboxUnavailable("The sandbox service failed. Its log says why.")
     return response.json()
 
 
@@ -31,6 +31,15 @@ def set_up(copy_id: str) -> "Result":
 
 def run_command(copy_id: str, command: str) -> "Result":
     return _ask("/run", 6, copy_id=copy_id, command=command)
+
+
+def stop(copy_id: str) -> None:
+    _ask("/stop", 1, copy_id=copy_id)
+
+
+def as_text(result: "Result") -> str:
+    code = "" if result["exit_code"] is None else f" (exit code {result['exit_code']})"
+    return f"{'Passed' if result['passed'] else 'Failed'}{code}\n\n{result['output']}"
 
 
 def run_python(code: str) -> str:

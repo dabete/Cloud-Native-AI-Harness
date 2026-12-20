@@ -244,3 +244,9 @@ def test_interrupted_setup_is_not_left_ready(ready, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         sandbox.set_up(ID)
     assert not (sandbox.ENVS / ID / "ready").exists()
+
+
+def test_stop_removes_a_running_command(ready):
+    old = ready.existing[f"sandbox-{ID}"] = FakeContainer()
+    sandbox.stop(ID)
+    assert old.removed and ready.started == []

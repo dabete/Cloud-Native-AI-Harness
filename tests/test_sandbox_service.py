@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import harness.sandbox_client as sandbox_client
 import harness.sandbox_service as service
 import harness.tool_definitions as tool_definitions
-from harness.python_project import SandboxError
+from harness.python_project import SandboxError, SandboxUnavailable
 
 # the test client warns about the time limits the real client sets
 pytestmark = pytest.mark.filterwarnings("ignore:You should not use the 'timeout'")
@@ -43,7 +43,7 @@ def test_refusals_come_back_as_they_are(connected, monkeypatch):
 
 def test_unexpected_failure_is_explained(connected, monkeypatch):
     monkeypatch.setattr(service, "set_up", lambda copy_id: 1 / 0)
-    with pytest.raises(SandboxError, match="sandbox service failed"):
+    with pytest.raises(SandboxUnavailable, match="sandbox service failed"):
         sandbox_client.set_up("ab12cd34")
 
 
@@ -55,3 +55,17 @@ def test_service_down_does_not_end_the_task(monkeypatch):
                         httpx.Client(transport=httpx.MockTransport(down), base_url="http://sandbox"))
     call = {"function": {"name": "run_python", "arguments": '{"code": "1"}'}}
     assert tool_definitions.execute_tool_call(call).startswith("Error: Could not reach the sandbox service")
+    with pytest.raises(SandboxUnavailable):
+        sandbox_client.set_up("ab12cd34")
+
+
+def test_stop_reaches_the_sandbox(connected, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(service, "stop", stopped.append)
+    assert sandbox_client.stop("ab12cd34") is None
+    assert stopped == ["ab12cd34"]
+
+
+def test_result_as_text():
+    assert sandbox_client.as_text(RESULT) == "Passed (exit code 0)\n\nok"
+    assert sandbox_client.as_text({"passed": False, "exit_code": None, "output": "slow"}) == "Failed\n\nslow"

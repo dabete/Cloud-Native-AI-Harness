@@ -127,7 +127,7 @@ would keep helping.
 
 Starting a sandbox needs the Docker socket (`/var/run/docker.sock`), which gives full control of Docker
 and, through it, of the host machine. Only the small `sandbox` service has it. Workers and the API ask
-that service to do one of three things: set up a copy, run a command in a copy, or run a Python snippet.
+that service to do one of four things: set up a copy, run a command in a copy, stop it, or run a Python snippet.
 They send only a copy ID and the command or code. The service chooses the image, folders, limits and
 network. It has no published port and cannot reach the database.
 
