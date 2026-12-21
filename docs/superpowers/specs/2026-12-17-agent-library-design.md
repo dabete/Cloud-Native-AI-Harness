@@ -91,6 +91,8 @@ On only during setup, which downloads the packages the project lists before the 
 
 Every command gets a new sandbox, deleted afterwards. The internet stays off for all commands until piece 6b, which lets the user allow it for one command. (Chosen by the user on 2026-12-20.)
 
+An allowed command reaches the open internet, any site, to call APIs, read docs and the like, but never the user's computer or home network. It can call APIs that need no key; a command that needs a key asks for it by name, as a second kind of permission. Piece 6b builds the fence and internet without keys; piece 6c adds keys. (Chosen by the user on 2026-12-21.)
+
 ### Waiting, budgets and endings
 
 - **Question:** the worker saves it, marks the task as waiting and takes other work. The answer is saved as the next step, the task goes back in the queue, and any free worker resumes it. Waiting uses no tokens.
