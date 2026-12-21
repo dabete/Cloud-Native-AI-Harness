@@ -1,7 +1,7 @@
 import pytest
 
 import harness.test_runs as test_runs
-from harness.test_runs import broke_something, not_tested, run_tests
+from harness.test_runs import broke_something, not_tested, now_passing, run_tests
 
 SUMMARY = """.F.E
 ERROR    root:app.py:3 a log line, not a test
@@ -54,6 +54,21 @@ def run(status, *failing):
 ])
 def test_only_new_failures_count(before, after, broke):
     assert broke_something(before, after) is broke
+
+
+@pytest.mark.parametrize("before, after, fixed", [
+    (run("failed", "a", "b"), run("passed"), ["a", "b"]),
+    (run("failed", "a", "b"), run("failed", "b", "c"), ["a"]),
+    (run("passed"), run("passed"), []),
+    (run("failed", "a"), run("failed"), []),                    # hung: no names, so nothing to compare
+    (run("failed", "a"), not_tested("pytest could not start"), []),
+    (not_tested("setup failed"), run("passed"), []),
+    (run("failed", "a"), None, []),                             # not finished yet
+    (None, None, []),
+])
+def test_already_failing_tests_that_now_pass_are_named(before, after, fixed):
+    # the Coder kept making an unrelated failing test pass, whatever its instructions said
+    assert now_passing(before, after) == fixed
 
 
 def test_project_settings_cannot_hide_the_totals():

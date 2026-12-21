@@ -108,13 +108,15 @@ def test_coder_task_shows_its_result(api, client, monkeypatch):
              {"role": "assistant", "content": "I fixed it."}]
     monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
     monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
-        "copy_id": "ab12cd34", "before": {"status": "failed"}, "after": {"status": "passed"}, "outcome": "finished",
+        "copy_id": "ab12cd34", "before": {"status": "failed", "failing": ["t::a"]}, "after": {"status": "passed", "failing": []},
+        "outcome": "finished",
         "ask": None})
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps)
     assert client.get("/coder-tasks/7").json() == {
         "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "state": "ready to review",
         "ask": None, "can": ["write", "approve", "discard"], "outcome": "finished", "reason": None,
-        "summary": "I fixed it.", "tests": {"before": {"status": "failed"}, "after": {"status": "passed"}},
+        "summary": "I fixed it.", "tests": {"before": {"status": "failed", "failing": ["t::a"]},
+                                            "after": {"status": "passed", "failing": []}, "now_passing": ["t::a"]},
         "steps": steps}
     # an answer that is still being checked is not a summary yet
     monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "running", None))

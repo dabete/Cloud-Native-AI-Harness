@@ -11,6 +11,7 @@ from .database import *
 from .project_copy import Clash, CopyError, UnknownCopy, approve, base, changes_between, make_copy, show_changes
 from .python_project import SandboxError
 from .sandbox_client import as_text, run_command, set_up
+from .test_runs import now_passing
 
 PROJECT = Path("/project")
 COPIES = Path("/copies")
@@ -176,7 +177,8 @@ def check_coder_task(task_id: int):
 
         "reason": reason,
         "summary": answers[-1] if answers and status in ("done", "failed") else None,
-        "tests": {"before": coder_task["before"], "after": coder_task["after"]},
+        "tests": {"before": coder_task["before"], "after": coder_task["after"],
+                  "now_passing": now_passing(coder_task["before"], coder_task["after"])},
         "steps": steps,
     }
 

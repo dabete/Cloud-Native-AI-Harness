@@ -81,8 +81,9 @@ Then open http://localhost:8000/docs to submit a task and check its status.
 `POST /coder-tasks` gives a coding task to the Coder. It works in its own copy of your project, with tools
 to list, search, read, edit, write and delete files and to run commands in the sandbox. The app runs the
 project's tests before it starts and again when it says it is done. Anything it broke goes back to it, up to
-2 times. `GET /coder-tasks/{id}` shows its summary and the real test results. Nothing reaches your project
-until you approve.
+2 times. `GET /coder-tasks/{id}` shows its summary and the real test results. Its `now_passing` list names
+tests that failed before it started and no longer fail, because the Coder tends to make unrelated failing
+tests pass with code that only satisfies them. Nothing reaches your project until you approve.
 
 Every change is a save point (a git commit in the copy), stored with the step that made it. If a worker
 dies, another one puts the files back to the last save point and carries on.
