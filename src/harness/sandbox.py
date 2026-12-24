@@ -31,7 +31,8 @@ NO_INTERNET = re.compile("Temporary failure in name resolution|Name or service n
                          "No address associated with hostname|Network is unreachable|Could not resolve host|"
                          "Failed to establish a new connection|Could not resolve proxy|CONNECT tunnel failed|"
                          + "|".join((door.REFUSED, door.UNKNOWN, door.NO_ANSWER)), re.IGNORECASE)
-OFFLINE_NOTE = "This sandbox has no internet, so this may not be a bug in the code."
+OFFLINE_NOTE = ("This sandbox has no internet, so this may not be a bug in the code. "
+                "The Coder can use run_with_internet.")
 ONLINE_NOTE = ("Internet goes through a proxy here. Private addresses, programs that ignore the proxy, and connections "
                "that are not web requests do not work, so this may not be a bug in the code.")
 TIMEOUTS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)  # what wait() raises
@@ -144,7 +145,7 @@ def _finish(copy_id: str, container, minutes: int, connection_note: str | None) 
     cut = len(output) - KEEP_START - KEEP_END
     if cut > 0:
         output = f"{output[:KEEP_START]}\n[... {cut} characters cut ...]\n{output[-KEEP_END:]}"
-    if exit_code != 0 and connection_note and connection_failed:
+    if connection_note and connection_failed:  # also if it "passed": a command can hide its own errors
         notes.append(connection_note)
     return {"passed": exit_code == 0, "exit_code": exit_code, "output": "\n\n".join([output, *notes])}
 

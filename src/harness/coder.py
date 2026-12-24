@@ -38,6 +38,7 @@ You are the Coder. You work in a copy of the user's Python project and change it
 - Run the tests with run_command before you finish: pytest -q
 - Commands have no internet. If one needs a public website, use run_with_internet: the user is asked each time.
   Put everything you need in one command. It cannot use a key or password, or reach the user's own computer.
+- If something needs a website and you did not check it, say so in your final answer.
 - If a decision is the user's and would change the result, use ask_user. Write the choices, and the one you
   would pick, inside the question. Do not ask about details you can settle by looking at the project.
 - To use a new package, add it to the project's package list, then call ask_for_packages, not run_with_internet.
@@ -80,7 +81,8 @@ class CoderTools(BasicTools):
         _schema("write_file", "Create a file, or replace all of it", name="The file's path",
                 content="Everything the file should contain"),
         _schema("delete_file", "Delete a file", name="The file's path"),
-        _schema("run_command", "Run a shell command in the project folder: no internet, at most 5 minutes",
+        _schema("run_command", "Run a shell command in the project folder, at most 5 minutes. It has NO internet: "
+                "for anything that needs a website or API, use run_with_internet instead",
                 command="The command, e.g. pytest -q"),
         _schema("ask_user", "Ask the user one question and wait for the answer",
                 question="The question, with the choices and the one you would pick. At most 1,000 characters"),

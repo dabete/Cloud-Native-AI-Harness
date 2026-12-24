@@ -174,7 +174,7 @@ def test_timeout(ready, error):
 @pytest.mark.parametrize("container, message", [
     (FakeContainer(137, oom=True), "ran out of memory (2 GB)"),
     (FakeContainer(1, b"Temporary failure in name resolution"),
-     "This sandbox has no internet, so this may not be a bug in the code."),
+     "This sandbox has no internet, so this may not be a bug in the code. The Coder can use run_with_internet."),
 ])
 def test_failures_are_explained(ready, container, message):
     ready.next = container
@@ -193,9 +193,11 @@ def test_failed_connection_through_the_door_is_explained(ready, output):
         "that are not web requests do not work, so this may not be a bug in the code.")
 
 
-def test_connection_note_only_on_failure(ready):
-    ready.next = FakeContainer(0, b"Network is unreachable")
-    assert sandbox.run_command(ID, "pytest")["output"] == "Network is unreachable"
+def test_connection_note_even_if_the_command_hides_the_failure(ready):
+    ready.next = FakeContainer(0, b"Error: Temporary failure in name resolution")
+    assert "run_with_internet" in sandbox.run_command(ID, "python try.py")["output"]
+    ready.next = FakeContainer(0, b"3 passed")
+    assert sandbox.run_command(ID, "pytest")["output"] == "3 passed"
 
 
 def test_long_or_broken_output(ready):
