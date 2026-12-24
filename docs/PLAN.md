@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 6b.7**
+**Next: 6c.1**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -107,7 +107,7 @@ The Coder asks, you allow it, and that one command can use the internet. Design:
 - [x] **6b.4 Allow it once.** Done when the allowed command reaches the internet, exactly as shown, and the next command has none.
 - [x] **6b.5 Refuse it.** Done when nothing runs, and the Coder gets the refusal and the user's reason, then carries on.
 - [x] **6b.6 Survive crashes.** Done when a command cut off by a crash is asked about again, and the crash-at-every-point test shows it never runs twice on one permission.
-- [ ] **6b.7 Try it and finish.** Done when all of the above worked on the real stack, the README describes it, and the branch is merged.
+- [x] **6b.7 Try it and finish.** Done when all of the above worked on the real stack, the README describes it, and the branch is merged.
 
 ## 6c. Keys for APIs (`feat/api-keys`)
 
