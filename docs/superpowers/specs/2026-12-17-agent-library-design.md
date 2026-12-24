@@ -76,6 +76,7 @@ Starting a task makes the copy automatically; the user never does it by hand. Un
 
 - The agent loop depends on a small interface, not on any AI company's library (dependency inversion, strategy pattern). Stage A has one real implementation, for the OpenAI-compatible format. The tests' fake client is another.
 - A settings page takes the web address, key and model name. Its Test button checks that the AI works and can use tools, and says clearly if it cannot. The key is stored in the database and never shown again.
+- The page also sets how much is sent to the AI at once. If the page and `.env` disagree, the latest change wins; an edit of `.env` counts from the next start. Paused tasks carry on with the new AI, and settings can be saved without a passed test. Details: `2026-12-24-ai-settings-design.md`. (Chosen by the user on 2026-12-24.)
 
 ### The Coder's tools
 

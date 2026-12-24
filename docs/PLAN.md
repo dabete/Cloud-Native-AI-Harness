@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 8.1**
+**Next: 8.2**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -137,10 +137,10 @@ Do all of that from a page that updates live. Design: `superpowers/specs/2026-12
 
 ## 8. AI settings (`feat/ai-settings`)
 
-Choose and test your AI on the settings page.
+Choose and test your AI on the settings page. Design: `superpowers/specs/2026-12-24-ai-settings-design.md`
 
-- [ ] **8.1 Agree the design.** Done when the design is marked approved by the user.
-- [ ] **8.2 Save the settings.** Done when address, key and model can be saved on the page, the key is never shown again, and the next task uses them without editing `.env`.
+- [x] **8.1 Agree the design.** Done when the design is marked approved by the user.
+- [ ] **8.2 Save the settings.** Done when address, key, model and message size can be saved on the page, the key is never shown again, the next task uses them without editing `.env`, and a later edit of `.env` wins after a restart.
 - [ ] **8.3 The Test button.** Done when it says clearly whether the AI answers and whether it can use tools, and is tried with one that works, a wrong key and one without tools.
 - [ ] **8.4 Finish.** Done when the README describes it and the branch is merged.
 
