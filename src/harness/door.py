@@ -1,17 +1,21 @@
 """The only way out for a sandbox with internet: a proxy that refuses every address that is not public.
 
-It limits where a program connects, not what it sends."""
+It limits where a program connects, not what it sends. A second copy of it, for commands with a key, opens only the
+websites listed in a file, and only by https."""
 import ipaddress
+import os
 import socket
 import sys
 import threading
 from urllib.parse import urlsplit
 
 PORT = 3128
-# sandbox.py looks for these three in a command's output
+ALLOWED = os.environ.get("ALLOWED_WEBSITES")  # a file with one website per line; without it, any public website
+# sandbox.py looks for these four in a command's output
 REFUSED = "Private address refused"
 UNKNOWN = "Unknown website name"
 NO_ANSWER = "Could not connect"
+NOT_LISTED = "Website not saved with this key"
 LONGEST_HEAD = 65_536  # bytes
 CONNECT_SECONDS = 10
 IDLE_SECONDS = 600  # as long as the longest sandbox may run
@@ -35,6 +39,15 @@ def public_address(host: str, port: int) -> str:
         if not address.is_global or address.is_multicast:  # is_global is true for multicast
             raise Refused(REFUSED)
     return found[0]
+
+
+def _listed(host: str, port: int, request: bytes | None) -> bool:
+    """Whether the command's key was saved for this website. Read each time: every command has its own list."""
+    try:
+        with open(ALLOWED, encoding="utf-8") as websites:
+            return request is None and port == 443 and host in websites.read().split()
+    except FileNotFoundError:
+        return False
 
 
 def _read_head(client: socket.socket) -> tuple[bytes, bytes]:
@@ -111,6 +124,9 @@ def _serve(client: socket.socket) -> None:
         host, port, request = _understand(head)
     except BadRequest:
         return _reply(client, "400 Bad request")
+    if ALLOWED and not _listed(host, port, request):
+        _log("refused a website not saved with the key")  # without its name, which could hold the key
+        return _reply(client, f"403 {NOT_LISTED}")
     name = f"{ascii(host)[1:-1]}:{port}"  # ascii: a program chooses the name, and could forge log lines with it
     try:
         address = public_address(host, port)

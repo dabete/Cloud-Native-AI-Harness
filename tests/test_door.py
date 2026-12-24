@@ -159,3 +159,60 @@ def test_each_address_is_logged(local_server, monkeypatch, capsys):
     through(b"CONNECT y\x07.test:80 HTTP/1.1\r\n\r\n")
     assert capsys.readouterr().out.splitlines() == [
         f"opened x.test:{local_server} (127.0.0.1)", r"refused y\x07.test:80"]
+
+
+SECRET = "sk-secret-value"
+NOT_LISTED = b"HTTP/1.1 403 Website not saved with this key\r\n"
+
+
+@pytest.fixture
+def listed(monkeypatch, tmp_path):
+    """The door for commands with a key, which opens api.x.test only."""
+    path = tmp_path / "websites"
+    path.write_text("api.x.test\nwww.x.test\n")
+    monkeypatch.setattr(door, "ALLOWED", str(path))
+    return path
+
+
+def test_listed_website_opens(listed, lookup, monkeypatch):
+    lookup["api.x.test"] = [PUBLIC]
+    connected = []
+
+    def connect(address, timeout=None):
+        connected.append(address)
+        raise OSError("not in this test")
+
+    monkeypatch.setattr(door.socket, "create_connection", connect)
+    assert through(b"CONNECT API.x.test:443 HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 502 ")
+    assert connected == [(PUBLIC, 443)]
+
+
+@pytest.mark.parametrize("request_", [
+    b"CONNECT other.test:443", b"CONNECT sub.api.x.test:443", b"CONNECT api.x.test.evil.test:443",
+    b"CONNECT x.test:443", b"CONNECT api.x.test:80", b"GET http://api.x.test/", b"GET http://api.x.test:443/"])
+def test_everything_else_is_refused_without_looking_it_up(listed, lookup, request_):
+    assert through(request_ + b" HTTP/1.1\r\n\r\n").startswith(NOT_LISTED)
+    assert lookup.calls == 0  # a name can carry the key to whoever answers for that name
+
+
+def test_without_a_list_nothing_opens(listed, lookup):
+    listed.write_text("")
+    assert through(b"CONNECT api.x.test:443 HTTP/1.1\r\n\r\n").startswith(NOT_LISTED)
+    listed.unlink()
+    assert through(b"CONNECT api.x.test:443 HTTP/1.1\r\n\r\n").startswith(NOT_LISTED)
+
+
+def test_the_list_is_read_for_each_connection(listed, lookup):
+    listed.write_text("new.test\n")
+    assert through(b"CONNECT api.x.test:443 HTTP/1.1\r\n\r\n").startswith(NOT_LISTED)
+    assert through(b"CONNECT new.test:443 HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 403 Unknown website name")
+
+
+def test_listed_website_with_a_private_address_is_refused(listed, lookup):
+    lookup["api.x.test"] = ["192.168.1.1"]
+    assert through(b"CONNECT api.x.test:443 HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 403 Private address refused")
+
+
+def test_refused_names_are_not_logged(listed, capsys):
+    through(f"CONNECT {SECRET}.evil.test:443 HTTP/1.1\r\n\r\n".encode())
+    assert capsys.readouterr().out == "refused a website not saved with the key\n"

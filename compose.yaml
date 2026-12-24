@@ -65,16 +65,29 @@ services:
         - copies:/copies:ro
         - envs:/envs
         - keys:/keys  # the user's API keys; nothing else may mount this
+        - key-websites:/allowed  # which websites the running command's key works with
       networks: [sandbox]  # not the database's
       restart: unless-stopped
       depends_on:
         door:
+          condition: service_started
+        key-door:
           condition: service_started
 
   door:
       build: .
       command: ["uv", "run", "--no-sync", "python", "-m", "harness.door"]
       networks: [fenced, outside]  # nothing else joins these, except sandboxes with internet on fenced
+      restart: unless-stopped
+
+  key-door:  # the same program, for commands with a key: it opens only that key's websites
+      build: .
+      command: ["uv", "run", "--no-sync", "python", "-m", "harness.door"]
+      environment:
+        ALLOWED_WEBSITES: /allowed/websites
+      volumes:
+        - key-websites:/allowed:ro
+      networks: [keyed, outside]  # nothing else joins keyed, except a sandbox with a key
       restart: unless-stopped
 
 networks:
@@ -85,6 +98,11 @@ networks:
     name: harness_fenced  # sandbox.py uses this name
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated  # or services of Docker's own machine answer
+  keyed:  # the only network of a sandbox with a key
+    internal: true
+    name: harness_keyed  # sandbox.py uses this name
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   outside:
 
 volumes:
@@ -95,3 +113,4 @@ volumes:
   envs:
     name: harness_envs
   keys:
+  key-websites:
