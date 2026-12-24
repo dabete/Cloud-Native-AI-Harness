@@ -1,4 +1,5 @@
 import { Bookshelf } from "./Bookshelf.tsx"
+import { Icon } from "./Icon.tsx"
 import { groups } from "./live.ts"
 import type { ListedTask } from "./types.ts"
 
@@ -24,8 +25,8 @@ export function TaskList({ tasks, open, turnOn }: { tasks: ListedTask[]; open: n
         ? <details key={group.name}><summary>Finished ({group.tasks.length})</summary><Tasks tasks={group.tasks} open={open} /></details>
         : <section key={group.name}><h2>{group.name}</h2><Tasks tasks={group.tasks} open={open} /></section>)}
       <div className="foot">
-        {turnOn && <button className="task" onClick={turnOn}>Turn on notifications</button>}
-        <a className="task" href="#keys" aria-current={location.hash === "#keys" ? "page" : undefined}>Keys</a>
+        {turnOn && <button className="plaque" onClick={turnOn}><Icon name="bell" />Turn on notifications</button>}
+        <a className="button plaque" href="#keys" aria-current={location.hash === "#keys" ? "page" : undefined}><Icon name="key" />Keys</a>
       </div>
     </nav>
   )
