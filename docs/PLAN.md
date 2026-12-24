@@ -137,7 +137,7 @@ Do all of that from a page that updates live. Design: `superpowers/specs/2026-12
 
 ## 8. AI settings (`feat/ai-settings`)
 
-Choose and test your AI on the settings page. Design: `superpowers/specs/2026-12-24-ai-settings-design.md`
+Choose and test your AI on the settings page. Design: `superpowers/specs/2026-12-24-ai-settings-design.md`. Plan: `superpowers/plans/2026-12-24-ai-settings.md`
 
 - [x] **8.1 Agree the design.** Done when the design is marked approved by the user.
 - [ ] **8.2 Save the settings.** Done when address, key, model and message size can be saved on the page, the key is never shown again, the next task uses them without editing `.env`, and a later edit of `.env` wins after a restart.

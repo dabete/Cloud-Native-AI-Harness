@@ -39,6 +39,7 @@ In use now: openai/gpt-oss-20b at api.groq.com. Works, tested today at 14:05.
 | When an edit of `.env` counts | At the next `docker compose up`; at once, by watching the file | At the next `docker compose up` |
 | Paused tasks after a change | Carry on with the new AI; keep the old one | The new AI |
 | Saving without a passed test | Allowed with a warning; refused | Allowed with a warning |
+| A task's token budget | Grows with the message size; stays at 100,000 | Grows, and is never below 100,000 |
 
 From the main design: the key is stored in the database and never shown again.
 
