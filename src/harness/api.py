@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import coder_actions, sandbox_client
+from .ai_check import try_ai
+from .ai_settings import SettingsError, choose, record_test, save, saved, view
 from .database import *
 from .events import updates
 from .keys import explain_mistake
@@ -59,7 +61,8 @@ async def protect_the_page(request: Request, call_next):
 
 @app.exception_handler(CopyError)
 @app.exception_handler(SandboxError)
-def explain_refusal(request: Request, error: CopyError | SandboxError):
+@app.exception_handler(SettingsError)
+def explain_refusal(request: Request, error: CopyError | SandboxError | SettingsError):
     status = 404 if isinstance(error, UnknownCopy) else 409 if isinstance(error, Clash) else 400
     return JSONResponse({"detail": str(error)}, status_code=status)
 
@@ -158,6 +161,44 @@ def remove_key(name: str):
     sandbox_client.remove_key(name)
 
 
+class TypedAISettings(BaseModel):
+    address: str
+    key: str = ""  # empty keeps the saved key, but only with the same address
+    no_key: bool = False
+    model: str
+    message_tokens: int
+
+
+@app.get("/ai-settings")
+def show_ai_settings():
+    """The AI the Coder uses. The key is never shown again."""
+    paused = sum(status == "waiting" for _, _, status in list_coder_tasks())
+    return {**view(read_ai_settings()), "paused_tasks": paused}
+
+
+@app.put("/ai-settings")
+def save_ai_settings(typed: TypedAISettings):
+    """Use this AI from the next task on. Paused tasks carry on with it too."""
+    with locked_ai_settings() as row:
+        save(row, choose(row, **typed.model_dump()))
+    return show_ai_settings()
+
+
+@app.post("/ai-settings/test")
+def test_ai_settings(typed: TypedAISettings):
+    """Try an AI without saving it. Uses one or two small requests."""
+    settings = choose(read_ai_settings(), **typed.model_dump())
+    result = try_ai(settings)  # can take a minute, so the settings are not locked meanwhile
+    with locked_ai_settings() as row:
+        record_test(row, settings, result)
+    return result
+
+
+def refuse_if_no_ai():
+    if saved(read_ai_settings()) is None:
+        raise HTTPException(status_code=409, detail="Set up your AI first, under Settings.")
+
+
 ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve", "allow_internet": "allow",
                 "refuse_internet": "refuse"}  # the names the user sees
 ORDER = ["needs you", "ready to review", "failed", "working", "approved", "discarded"]
@@ -190,7 +231,7 @@ class Approval(BaseModel):
     save_point: str | None
 
 
-@app.post("/coder-tasks", dependencies=[Depends(refuse_if_not_trusted)])
+@app.post("/coder-tasks", dependencies=[Depends(refuse_if_not_trusted), Depends(refuse_if_no_ai)])
 def start_coder_task(task: NewTask):
     """Give the Coder a task. It works in a new copy of the project."""
     copy_id = make_copy(PROJECT, COPIES, SOURCE)
@@ -315,7 +356,7 @@ async def events(task: int | None = None, after: int = 0, last_event_id: str = H
         yield message
 
 
-@app.post("/tasks")
+@app.post("/tasks", dependencies=[Depends(refuse_if_no_ai)])
 def submit_task(prompt: str):
     return {"id": add_task(prompt, "pending")}
 

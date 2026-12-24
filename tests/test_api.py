@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,6 +28,33 @@ def trusted(api, monkeypatch):
     monkeypatch.setattr(api, "is_trusted", lambda folder: folder in folders)
     monkeypatch.setattr(api, "trust", folders.add)
     return folders
+
+
+class Row(dict):
+    """The AI settings in the database. Leaving the block with an error saves nothing."""
+    locked = False
+
+    @contextmanager
+    def lock(self):
+        self.locked, before = True, dict(self)
+        try:
+            yield self
+        except BaseException:
+            self.clear()
+            self.update(before)
+            raise
+        finally:
+            self.locked = False
+
+
+@pytest.fixture(autouse=True)
+def ai(api, monkeypatch):
+    row = Row(address="https://a.example/v1", key="secret-of-a", model="m", message_tokens=6000, env_hash=None,
+              env_problem=None, tested=None)
+    monkeypatch.setattr(api, "read_ai_settings", lambda: row, raising=False)
+    monkeypatch.setattr(api, "locked_ai_settings", row.lock, raising=False)
+    monkeypatch.setattr(api, "list_coder_tasks", lambda: [(1, "a", "waiting"), (2, "b", "done")])
+    return row
 
 
 def test_copy_changes_and_approve(api, client, monkeypatch):
@@ -258,6 +287,73 @@ def test_mistakes_do_not_repeat_the_key(client, body):
     assert response.status_code == 422 and SECRET not in response.text
     broken = client.put("/keys/A_KEY", content='{"value": "%s", oops' % SECRET, headers={"content-type": "application/json"})
     assert broken.status_code == 422 and SECRET not in broken.text
+
+
+TYPED = {"address": "https://b.example/v1", "key": SECRET, "model": "m2", "message_tokens": 9000}
+
+
+def test_ai_settings_never_return_the_key(api, client, monkeypatch, ai):
+    monkeypatch.setattr(api, "try_ai", lambda settings: {"works": True, "text": "Works"})
+    put = client.put("/ai-settings", json=TYPED)
+    assert ai["key"] == SECRET
+    tried = client.post("/ai-settings/test", json={**TYPED, "key": ""})
+    assert tried.json() == {"works": True, "text": "Works"}
+    shown = client.get("/ai-settings")
+    tested = shown.json().pop("tested")
+    assert tested["works"] is True and set(tested) == {"works", "text", "at"}
+    assert shown.json() | {"tested": None} == put.json() == {
+        "set_up": True, "address": "https://b.example/v1", "model": "m2", "message_tokens": 9000, "has_key": True,
+        "tested": None, "problem": None, "paused_tasks": 1}
+    assert SECRET not in put.text + tried.text + shown.text
+
+
+@pytest.mark.parametrize("method, path", [("PUT", "/ai-settings"), ("POST", "/ai-settings/test")])
+def test_ai_setting_mistakes_do_not_repeat_the_key(client, ai, method, path):
+    before = dict(ai)
+    for body in ({"key": SECRET}, {**TYPED, "message_tokens": SECRET}, {**TYPED, "key": [SECRET]}, SECRET):
+        answer = client.request(method, path, json=body)
+        assert answer.status_code == 422 and SECRET not in answer.text
+    answer = client.request(method, path, json={**TYPED, "address": SECRET})  # pasted in the wrong place
+    assert answer.status_code == 400 and SECRET not in answer.text
+    assert ai == before
+
+
+@pytest.mark.parametrize("method, path", [("PUT", "/ai-settings"), ("POST", "/ai-settings/test")])
+def test_old_key_never_goes_to_a_new_address(api, client, monkeypatch, ai, method, path):
+    before = dict(ai)
+    monkeypatch.setattr(api, "try_ai", lambda settings: pytest.fail("the key was sent"), raising=False)
+    answer = client.request(method, path, json={**TYPED, "key": ""})
+    assert answer.status_code == 400 and "type its key again" in answer.json()["detail"]
+    assert ai == before
+
+
+def test_testing_does_not_save_or_lock_the_settings(api, client, monkeypatch, ai):
+    def try_ai(settings):
+        assert settings.key == "secret-of-a" and settings.model == "other"
+        assert not ai.locked  # a worker that starts now must not wait for the AI
+        return {"works": False, "text": "no"}
+
+    monkeypatch.setattr(api, "try_ai", try_ai, raising=False)
+    answer = client.post("/ai-settings/test", json={"address": "https://a.example/v1", "model": "other",
+                                                    "message_tokens": 6000})
+    assert answer.json() == {"works": False, "text": "no"}
+    shown = client.get("/ai-settings").json()
+    assert shown["model"] == "m" and shown["tested"] is None
+
+
+def test_no_ai_no_task(api, client, monkeypatch, ai):
+    ai.update(address=None, key=None, model=None, message_tokens=None)
+    monkeypatch.setattr(api, "make_copy", lambda *args: pytest.fail("it was copied"))
+    monkeypatch.setattr(api, "add_task", lambda *args: pytest.fail("it was added"))
+    for answer in (client.post("/coder-tasks", json={"prompt": "x"}), client.post("/tasks", params={"prompt": "x"})):
+        assert answer.status_code == 409 and answer.json() == {"detail": "Set up your AI first, under Settings."}
+    assert client.get("/ai-settings").json()["set_up"] is False
+
+
+def test_other_websites_cannot_change_the_ai(client, ai):
+    before = dict(ai)
+    assert client.put("/ai-settings", json=TYPED, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert ai == before
 
 
 @pytest.mark.parametrize("path, headers, status", [
