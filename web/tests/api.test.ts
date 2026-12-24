@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
-import { Refusal, startTask } from "../src/api.ts"
+import { isGone, Refusal, startTask } from "../src/api.ts"
 
 const real = globalThis.fetch
 afterEach(() => { globalThis.fetch = real })
 
 function answer(status: number, body: string) {
   const asked: { path: string; method?: string; body?: unknown }[] = []
-  globalThis.fetch = (async (path: string, options: RequestInit) => {
+  globalThis.fetch = (async (path: string, options: RequestInit = {}) => {
     asked.push({ path, method: options.method, body: options.body && JSON.parse(options.body as string) })
     return new Response(body, { status })
   }) as typeof fetch
@@ -25,6 +25,15 @@ test("a refusal carries the app's own words", async () => {
   await assert.rejects(startTask("x"), new Refusal("Stop it first."))
   answer(422, '{"detail": [{"loc": ["body", "prompt"], "msg": "Too long", "type": "x"}]}')
   await assert.rejects(startTask("x"), new Refusal("Too long"))
+})
+
+test("only a task the app does not know is gone", async () => {
+  answer(404, "{}")
+  assert.equal(await isGone(7), true)
+  answer(500, "")
+  assert.equal(await isGone(7), false)
+  globalThis.fetch = async () => { throw new TypeError("fetch failed") }
+  assert.equal(await isGone(7), false)
 })
 
 test("a broken answer or none is explained too", async () => {

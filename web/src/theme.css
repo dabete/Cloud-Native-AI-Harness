@@ -77,6 +77,18 @@ code, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13.5px
 .page:last-child .scroll { padding: 20px 24px 20px 32px; }
 .page h2 { font-size: 25px; margin-bottom: 6px; }
 
+.strip { position: fixed; z-index: 1; top: 0; left: 50%; transform: translateX(-50%); padding: 6px 16px; background: var(--lamp); box-shadow: 0 4px 0 var(--edge); animation: appear 0s 1s both; }
+@keyframes appear { from { visibility: hidden; } }  /* not while the page is still opening */
+
+/* the conversation */
+.said { margin-bottom: 16px; }
+.said p, pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.said.you { background: var(--note); padding: 10px 14px; }
+.said.app { border-left: 6px solid var(--line); padding-left: 12px; color: var(--ink-quiet); }
+.did { margin-bottom: 8px; color: var(--ink-quiet); overflow-wrap: anywhere; }
+.did summary { cursor: pointer; }
+pre { margin: 6px 0; padding: 10px; max-height: 320px; overflow: auto; background: var(--page-bright); border: 2px solid var(--line); color: var(--ink); }
+
 /* controls */
 button, .button { display: inline-block; border: 0; margin: 3px; padding: 8px 15px; font-size: 20px; color: var(--ink); background: var(--page-bright); cursor: pointer; text-align: center; text-decoration: none;
   box-shadow: 0 -3px 0 var(--edge), 0 3px 0 var(--edge), -3px 0 0 var(--edge), 3px 0 0 var(--edge), inset 0 -4px 0 rgb(42 23 12 / .22); }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { useAction } from "./action.ts"
 import { startTask } from "./api.ts"
+import { Conversation } from "./Conversation.tsx"
 import { useLive } from "./live.ts"
 import { TaskList } from "./TaskList.tsx"
 
@@ -21,12 +22,16 @@ export function App() {
   const live = useLive(taskId)
   return (
     <div className="room">
+      {!live.connected && <p className="strip" role="status">Not connected. Trying again...</p>}
       <TaskList tasks={live.tasks} open={taskId} />
       <div className="book">
         <main className="page">
           {place === "new" ? <NewTask connected={live.connected} />
             : taskId === null ? <div className="scroll"><p>Choose a task, or start a new one.</p></div>
-            : <header><h1>{live.task?.prompt}</h1><span className="state">{live.task?.state}</span></header>}
+            : live.task && <>
+                <header><h1 title={live.task.prompt}>{live.task.prompt}</h1><span className="state">{live.task.state}</span></header>
+                <Conversation key={taskId} task={live.task} steps={live.steps} />
+              </>}
         </main>
         <section className="page" aria-label="Details" />
       </div>

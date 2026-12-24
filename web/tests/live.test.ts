@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { empty, groups, join, type Live } from "../src/live.ts"
+import { empty, eventsAddress, groups, join, type Live } from "../src/live.ts"
 import type { ListedTask, Step, Task } from "../src/types.ts"
 
 const step = (number: number): Step => ({ number, kind: "model_reply", content: { role: "assistant", content: `step ${number}` } })
@@ -29,4 +29,10 @@ test("groups come in order, empty ones are left out, and Finished holds approved
   assert.deepEqual(groups(tasks).map(g => [g.name, g.tasks.map(t => t.id)]),
     [["Needs you", [3]], ["Working", [2]], ["Failed", [5]], ["Finished", [1, 4]]])
   assert.deepEqual(groups([listed(1, "ready to review")])[0].name, "Ready to review")
+})
+
+test("connecting again asks for what follows the last step", () => {
+  assert.equal(eventsAddress(7, [step(1), step(2)]), "/events?task=7&after=2")
+  assert.equal(eventsAddress(7, []), "/events?task=7&after=0")
+  assert.equal(eventsAddress(null, []), "/events")
 })

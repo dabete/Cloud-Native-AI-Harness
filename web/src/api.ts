@@ -28,6 +28,15 @@ async function reason(answer: Response): Promise<string> {
   }
 }
 
+/** True only when the app answers that there is no such task, not when it does not answer. */
+export async function isGone(id: number): Promise<boolean> {
+  try {
+    return (await fetch(`/coder-tasks/${id}`)).status === 404
+  } catch {
+    return false
+  }
+}
+
 export async function startTask(prompt: string): Promise<{ id: number }> {
   return (await request("POST", "/coder-tasks", { prompt })).json()
 }
