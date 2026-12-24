@@ -83,3 +83,21 @@ The existing rule that Groq's key is used only with Groq's address stays.
 - **Automatic, offline:** each `.env` case above, and two workers starting at once; no response or error holds the key; a new address never gets the old key, in Save or Test; each Test result, with a fake AI; a running task keeps its AI and a continued one gets the new one; the message size reaches both the worker and the writing limit.
 - **By hand, on the real stack with a scripted AI (0 Groq requests):** switch AI on the page and finish a paused task with it; restart and see it kept; edit `.env`, restart and see it win; Test with a working AI, a wrong key and one without tools.
 - **Once with Groq, agreed with the user first:** Test, up to 2 requests.
+
+## Learned while building
+
+Tried on the real stack on 2026-12-24, in a browser, with a stand-in AI (0 Groq requests):
+
+- Three workers started together and brought in `.env` once. Test told apart an AI that works, one without tools, a wrong key and `localhost`.
+- A task asked a question with one model, the user saved another model and key, and the same task finished with those.
+- A task with a wrong key failed with `Incorrect API key provided: [AI key hidden]`, and carried on once the key was right.
+- A killed worker and a restart kept the page's choice. An edited `.env` then won, with all four settings.
+- The keys were not in any service's log, the steps, the reasons, the copies or the workers' log files. Words known to be there were found, so the search worked.
+- `ai_check.py` is not called `ai_test.py`, because pytest would take it for a test.
+- An address with a password in `.env` is reported instead of used, because the page would show it.
+
+Found by a review afterwards, and fixed:
+
+- Some mistyped addresses, such as `http://192.168.1.300/v1`, could be saved. They would have blanked the page and stopped one worker after another. They are now refused, and settings a worker cannot use fail the task, not the worker.
+- A paused task could fail after switching AI, because replies are saved with the first AI's private fields and the second may refuse those. When an AI refuses a conversation, it is sent once more with only the common fields. The saved steps do not change. Tested offline only, not with two real AIs.
+- "The key was refused" is now said only for error 401. Some services answer 403 for a model or country the account may not use, so then the AI's own words are shown.

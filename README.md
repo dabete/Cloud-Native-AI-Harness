@@ -51,11 +51,9 @@ flowchart LR
 docker compose up --build
 ```
 
-Before the first run, create a `.env` file in this folder with your Groq API key and
-the project the app may work on:
+Before the first run, create a `.env` file in this folder with the project the app may work on:
 
 ```
-GROQ_API_KEY=your-key-here
 PROJECT_DIR=C:/path/to/your/project
 ```
 
@@ -63,24 +61,30 @@ The project must use git and have at least one commit. It is the only folder of 
 open. Check the spelling: Docker Desktop on Windows creates a missing folder instead of complaining.
 To switch projects, change the line and run `docker compose up` again.
 
-Groq's free tier allowed 100 requests a day in December 2026, enough for a few Coder tasks.
-`AI_MODEL=openai/gpt-oss-120b` in `.env` picks a larger model with the same limits.
+Then open http://localhost:8000 and choose your AI under Settings.
 
-To use another AI instead, put these in `.env`. This example is for Ollama running on your own
-computer: with Docker Desktop, `host.docker.internal` is how a container reaches your own computer, and the model
-must support tools.
+### Your AI
 
-```
-AI_BASE_URL=http://host.docker.internal:11434/v1
-AI_API_KEY=only-if-your-AI-needs-one
-AI_MODEL=the-model-name
-AI_MESSAGE_TOKENS=6000
-```
+Any AI that accepts the OpenAI-compatible format and can use tools works. Settings takes its address, key, model and
+message size. **Test** says whether it answers and can use tools, with one or two small requests, and does not save.
 
-`AI_MESSAGE_TOKENS` is the longest message the Coder sends. Raise it for an AI without Groq's limit of 8000
-tokens a minute, so the Coder can see more of its work at once.
+| | Groq (free tier: 100 requests a day in December 2026) | Ollama on your own computer |
+|---|---|---|
+| Address | `https://api.groq.com/openai/v1` | `http://host.docker.internal:11434/v1` |
+| Key | yours | none: tick "This AI needs no key" |
+| Model | `openai/gpt-oss-20b`, or the larger `openai/gpt-oss-120b` | one that supports tools |
 
-Then open http://localhost:8000.
+- With Docker Desktop, `host.docker.internal` is how a container reaches your own computer. `localhost` would be the app.
+- The message size is the most the Coder sends at once. 6,000 tokens suits Groq's limit of 8,000 a minute. Raise it for
+  another AI, so the Coder can see more of its work.
+- A change counts from the next task on, and paused tasks carry on with the new AI. A task being worked on keeps its AI
+  until it pauses.
+- The key is never shown again, and a new address needs its key typed again. It is stored unencrypted in the app's
+  database, so programs on your computer that can open that database can read it.
+
+You can also set the AI in `.env`, with `GROQ_API_KEY`, or with `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` and
+`AI_MESSAGE_TOKENS`. The latest change wins: after you edit these, the next `docker compose up` replaces all of what
+the page saved, and the page shows it.
 
 ### The page
 
@@ -126,10 +130,11 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
 - Actions read their details from a JSON body, because web addresses are written to the server's log. `approve` needs
   the `save_point` that `GET /coder-tasks/{id}` shows, and allowing `packages` needs the `digest` in `ask`. If the work
   or the list has changed since you looked, the action is refused.
-- A task pauses after 25 AI requests, 100,000 tokens or 30 minutes. Writing to it, or `continue`, gives it a
+- A task pauses after 25 AI requests, 30 minutes or 100,000 tokens (more with a message size above 6,000,
+  in proportion). Writing to it, or `continue`, gives it a
   new budget; answering its question does not. Waiting for you uses no tokens and survives restarts.
 - A message can be up to 4,000 characters. Everything you write to one task is always sent to the AI, so a
-  task holds about 2/5 of `AI_MESSAGE_TOKENS` of your writing (about 7,000 characters on Groq's free tier).
+  task holds about 2/5 of the message size of your writing (about 7,000 characters on Groq's free tier).
   A short answer to a question, up to 300 characters, is always accepted.
 - New packages need your permission. You see what the list really adds, not the Coder's description. If the
   project has a `uv.lock`, run `uv lock` after approving.
