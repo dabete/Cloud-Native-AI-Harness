@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 The AI is chosen under Settings on the page, or in `.env`.
 
-**Next: 9.3**
+**Next: 9.4**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -150,7 +150,7 @@ About 5 small jobs, to rerun after changes and to compare AIs. Design: `superpow
 
 - [x] **9.1 Agree the jobs.** Done when the user has approved about 5 jobs and how each is checked.
 - [x] **9.2 Automatic checks.** Done when each check passes on a correct solution and fails on the untouched project.
-- [ ] **9.3 One command runs them.** Done when it prints pass or fail for each job, with requests and tokens used.
+- [x] **9.3 One command runs them.** Done when it prints pass or fail for each job, with requests and tokens used.
 - [ ] **9.4 The first score.** Before it, remind the user to set `PROJECT_DIR` in `.env`, as in `.env.example`. Done when a run with a real AI, agreed with the user first because it uses quota, is recorded in the README.
 
 ## After stage A

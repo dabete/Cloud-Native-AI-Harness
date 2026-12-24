@@ -30,11 +30,11 @@ COMPOSE_FILES = [ROOT / "compose.yaml", ROOT / "bench" / "score.compose.yaml"]
 API = "http://127.0.0.1:8020"
 AI_LIMIT = "AI limit reached"  # coder.py's words
 LOOK_AGAIN = 2  # seconds
-LONGEST_JOB = 35 * 60  # seconds; the Coder's own limit is 30 minutes
+LONGEST_JOB = 35 * 60  # seconds; the Coder's own limit is 30 minutes, so past this something else is stuck
 
 
 class AppError(Exception):
-    """The app refused or did not answer, which says nothing about the Coder."""
+    """The app, the AI or the sandbox did not work, which says nothing about the Coder."""
 
 
 @dataclass
@@ -77,7 +77,7 @@ def _wait_for_coder(task_id, answer, api):
         if task["state"] == "ready to review":
             return (task, "") if asked or not answer else (None, "it did not ask")
         if task["state"] == "failed":
-            return None, f"it failed: {task['reason']}"
+            raise AppError(f"the task failed: {task['reason']}")  # the AI refused or did not answer, for example
         if task["state"] == "needs you":
             if ask["kind"] == "paused":
                 return None, ask["reason"]
@@ -87,7 +87,7 @@ def _wait_for_coder(task_id, answer, api):
             asked = True
         time.sleep(LOOK_AGAIN)
     api("POST", f"coder-tasks/{task_id}/stop")
-    return None, f"not finished after {LONGEST_JOB // 60} minutes"
+    raise AppError(f"not finished after {LONGEST_JOB // 60} minutes")
 
 
 def _check(name, api, folder):
@@ -133,7 +133,7 @@ def run_jobs(names, api, folder, usage, report):
         else:
             try:
                 result = run_job(name, api, folder, usage)
-            except AppError as error:
+            except (AppError, OSError, subprocess.CalledProcessError) as error:  # such as a file Windows has locked
                 result = Result("not run", str(error))
             limit_reached = result.reason == AI_LIMIT
         results[name] = result
@@ -195,6 +195,21 @@ def start_stack(folder):
     print(f"AI: {ai['model']} at {ai['address']}")
 
 
+def report(kept, name, result):
+    """Save the details first: after a crash in printing, the stack that holds them is gone."""
+    reason = " ".join(result.reason.split())
+    if result.task_id:
+        try:
+            task = call("GET", f"coder-tasks/{result.task_id}")
+            (kept / f"{name}.json").write_text(json.dumps(task, indent=1, ensure_ascii=False), "utf-8")
+            (kept / f"{name}.diff").write_text(call("GET", f"coder-tasks/{result.task_id}/changes"), "utf-8")
+        except AppError as error:
+            reason += f" (details not saved: {error})"
+    sys.stdout.reconfigure(errors="replace")  # the Coder's words may hold signs this screen or pipe cannot show
+    print(f"{result.result.upper():<8} {name:<12} requests={result.requests:<3} tokens={result.tokens:<7} {reason}",
+          flush=True)
+
+
 def main(names):
     unknown = set(names) - set(JOBS)
     if unknown:
@@ -206,19 +221,12 @@ def main(names):
     kept = ROOT / "logs" / "score" / time.strftime("%Y%m%d-%H%M%S")
     kept.mkdir(parents=True)
 
-    def report(name, result):
-        print(f"{result.result.upper():<8} {name:<12} requests={result.requests:<3} tokens={result.tokens:<7} "
-              f"{result.reason}", flush=True)
-        if result.task_id:
-            task = call("GET", f"coder-tasks/{result.task_id}")
-            (kept / f"{name}.json").write_text(json.dumps(task, indent=1, ensure_ascii=False), "utf-8")
-            (kept / f"{name}.diff").write_text(call("GET", f"coder-tasks/{result.task_id}/changes"), "utf-8")
-
     with tempfile.TemporaryDirectory(prefix="harness-score-", ignore_cleanup_errors=True) as folder:
         folder = Path(folder).resolve()
         try:
             start_stack(folder)
-            results = run_jobs(names or list(JOBS), call, folder, lambda task_id: usage_of(folder, task_id), report)
+            results = run_jobs(names or list(JOBS), call, folder, lambda task_id: usage_of(folder, task_id),
+                               lambda name, result: report(kept, name, result))
         except AppError as error:
             sys.exit(str(error))
         finally:

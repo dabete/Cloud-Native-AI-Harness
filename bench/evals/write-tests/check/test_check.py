@@ -12,6 +12,8 @@ CORRECT = (CHECKS / ".original" / "stock.py").read_text("utf-8")
 BROKEN = {
     "more than is left can be reserved": ("if quantity > self.left(name):", "if False:"),
     "0 or less can be reserved": ("if quantity <= 0:", "if False:"),
+    "0 can be reserved": ("quantity <= 0", "quantity < 0"),
+    "less than 0 can be reserved": ("quantity <= 0", "quantity == 0"),
     "all that is left cannot be reserved": ("quantity > self.left(name)", "quantity >= self.left(name)"),
     "releasing gives nothing back": ("self.left(name) + quantity", "self.left(name)"),
 }

@@ -222,6 +222,8 @@ uv run python bench/score.py fix-bug ask-first    # only these
 
 - It prints pass, fail or not run for each job, with the requests and tokens used, and keeps each conversation and its
   changes in `logs/score/`.
+- "Not run" means something other than the Coder stopped the job, such as a refused key or a used-up AI limit. Run
+  that job again.
 - It uses the AI in `.env`, not the one saved on the page, and that AI's quota: roughly 60 to 95 requests for all
   jobs. On a free plan, spread the jobs over two days.
 - It starts its own stack on port 8020 with a throwaway project and removes both afterwards. Your project and tasks

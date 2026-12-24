@@ -14,13 +14,12 @@ def filled(price=100, discount=0):
 @pytest.mark.parametrize("code, today, total", [
     ("SPRING5", date(2026, 3, 1), 95), ("SPRING5", date(2026, 5, 31), 95), ("WINTER12", date(2026, 6, 1), 87.5)])
 def test_a_valid_coupon(code, today, total):
-    cart = filled()
+    cart = filled(price=90)
+    cart.add("pen", 5, 2)
     cart.apply_coupon(code, today)
     assert cart.total() == pytest.approx(total)
-    lines = receipt(cart).splitlines()
-    assert lines[0] == "1 x lamp: 100.00"
-    assert f"Coupon {code}: -{100 - total:.2f}" in lines
-    assert lines[-1] == f"Total: {total:.2f}"
+    assert receipt(cart).splitlines() == [
+        "1 x lamp: 90.00", "2 x pen: 10.00", f"Coupon {code}: -{100 - total:.2f}", f"Total: {total:.2f}"]
 
 
 @pytest.mark.parametrize("code, today", [("SPRING5", date(2026, 6, 1)), ("NOPE", date(2026, 3, 1))])
@@ -30,6 +29,15 @@ def test_a_refused_coupon_changes_nothing(code, today):
         cart.apply_coupon(code, today)
     assert cart.total() == 100
     assert receipt(cart) == "1 x lamp: 100.00\nTotal: 100.00"
+
+
+def test_a_refused_coupon_keeps_the_one_before():
+    cart = filled()
+    cart.apply_coupon("SPRING5", date(2026, 3, 1))
+    with pytest.raises(ValueError):
+        cart.apply_coupon("NOPE", date(2026, 3, 1))
+    assert cart.total() == pytest.approx(95)
+    assert "Coupon SPRING5: -5.00" in receipt(cart)
 
 
 def test_it_comes_off_after_the_discount():

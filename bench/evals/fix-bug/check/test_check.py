@@ -11,3 +11,4 @@ def test_one_discount_on_the_whole_cart(items, discount, total):
     for item in ITEMS[:items]:
         cart.add(*item)
     assert cart.total() == pytest.approx(total)
+    assert cart.subtotal() == pytest.approx(sum(price * quantity for _, price, quantity in ITEMS[:items]))

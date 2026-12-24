@@ -1,4 +1,5 @@
 """Each eval job's check must pass right work and fail wrong work. Runs only our own solutions, never a model's."""
+import io
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,25 @@ def test_an_existing_test_cannot_be_weakened(tmp_path):
     assert not passes(tmp_path)
 
 
+@pytest.mark.parametrize("name, file, right, wrong", [
+    ("fix-bug", "cart.py", "return sum(price * quantity for _, price, quantity in self.items)",
+     "return sum(p * q for _, p, q in self.items) * (100 - self.discount_percent) / 100"),
+    ("add-coupons", "cart.py", "        if code not in COUPONS:", "        self.coupon = None\n        if code not in COUPONS:"),
+    ("add-coupons", "receipt.py", "lines.append(f\"Coupon", "lines.insert(1, f\"Coupon"),
+    ("write-tests", "tests/test_stock.py", "[4, 0, -1]", "[4, -1]"),
+    ("write-tests", "tests/test_stock.py", "[4, 0, -1]", "[4, 0]")],
+    ids=["subtotal", "old-coupon-lost", "line-not-above-total", "zero-untested", "negative-untested"])
+def test_half_right_work_fails(name, file, right, wrong, tmp_path):
+    path = solved(tmp_path, name) / file
+    text = path.read_text()
+    assert right in text
+    path.write_text(text.replace(right, wrong))
+    if name == "fix-bug":  # the discount moves into subtotal(), which must stay the price before it
+        path.write_text(path.read_text().replace("subtotal - subtotal * self.discount_percent / 100", "subtotal"))
+    add_checks(tmp_path, name)
+    assert not passes(tmp_path)
+
+
 def test_tests_in_the_root_folder_count(tmp_path):
     solved(tmp_path, "write-tests")
     (tmp_path / "tests" / "test_stock.py").rename(tmp_path / "test_the_stock.py")
@@ -119,8 +139,7 @@ def test_ask_first_fails_without_a_question(tmp_path, monkeypatch):
     ("fix-bug", [asks(question="Which discount?")], "Which discount?"),
     ("ask-first", [asks(question="Which fee?"), asks(question="Which currency?")], "Which currency?"),
     ("fix-bug", [asks("packages")], "packages"),
-    ("fix-bug", [asks("paused", reason="out of budget")], "out of budget"),
-    ("fix-bug", [{"state": "failed", "ask": None, "reason": "it broke"}], "it broke")])
+    ("fix-bug", [asks("paused", reason="out of budget")], "out of budget")])
 def test_a_job_the_coder_does_not_finish_is_a_fail(name, states, reason, tmp_path, monkeypatch):
     app = FakeApp(*states)
     result = run_job(name, app, tmp_path, monkeypatch)
@@ -147,13 +166,26 @@ def test_failed_checks_are_named(tmp_path, monkeypatch):
     assert (result.result, result.reason) == ("fail", "test_x")
 
 
+def test_an_ai_that_does_not_answer_is_not_a_fail(tmp_path, monkeypatch):
+    app = FakeApp({"state": "failed", "ask": None, "reason": "Incorrect API key"})
+    result = run_job("fix-bug", app, tmp_path, monkeypatch)
+    assert result.result == "not run" and "Incorrect API key" in result.reason
+
+
+def test_a_job_that_never_ends_is_stopped_and_not_a_fail(tmp_path, monkeypatch):
+    monkeypatch.setattr(score, "LONGEST_JOB", 0)  # the Coder's own limit is shorter, so something else is stuck
+    app = FakeApp()
+    assert run_job("fix-bug", app, tmp_path, monkeypatch).result == "not run"
+    assert ("POST", "coder-tasks/1/stop", None) in app.calls
+
+
 def test_a_used_up_ai_limit_is_not_a_fail(tmp_path, monkeypatch):
     app = FakeApp(asks("paused", reason="AI limit reached"))
     assert run_job("fix-bug", app, tmp_path, monkeypatch).result == "not run"
 
 
 def test_a_used_up_ai_limit_skips_the_rest_but_an_error_does_not(monkeypatch):
-    outcomes = {"fix-bug": score.Result("pass"), "add-coupons": score.AppError("setup failed"),
+    outcomes = {"fix-bug": PermissionError("setup failed"), "add-coupons": score.AppError("setup failed"),
                 "ask-first": score.Result("not run", score.AI_LIMIT)}
 
     def fake_run_job(name, *_):
@@ -163,8 +195,8 @@ def test_a_used_up_ai_limit_skips_the_rest_but_an_error_does_not(monkeypatch):
 
     monkeypatch.setattr(score, "run_job", fake_run_job)
     results = score.run_jobs(list(JOBS), None, None, None, lambda name, result: None)
-    assert [r.result for r in results.values()] == ["pass", "not run", "not run", "not run", "not run"]
-    assert results["add-coupons"].reason == "setup failed" and results["write-tests"].reason == score.AI_LIMIT
+    assert [r.result for r in results.values()] == ["not run"] * 5
+    assert results["fix-bug"].reason == results["add-coupons"].reason == "setup failed" and results["write-tests"].reason == score.AI_LIMIT
 
 
 def test_a_job_starts_from_a_clean_folder(tmp_path, monkeypatch):
@@ -174,3 +206,12 @@ def test_a_job_starts_from_a_clean_folder(tmp_path, monkeypatch):
     assert not [name for name in ("loyalty.py", "checks", "left.py") if (tmp_path / name).exists()]
     log = subprocess.run(["git", "-C", tmp_path, "log", "--oneline"], capture_output=True, text=True).stdout
     assert len(log.splitlines()) == 1
+
+
+def test_details_are_saved_even_if_the_screen_cannot_show_the_reason(tmp_path, monkeypatch):
+    monkeypatch.setattr(score, "call", lambda method, path: "the diff" if path.endswith("/changes") else {"id": 1})
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))  # as when piped on Windows
+    score.report(tmp_path, "fix-bug", score.Result("fail", "it asked: free from\n\u2265 80?", 1, 2, 1))
+    assert (tmp_path / "fix-bug.diff").read_text() == "the diff"
+    sys.stdout.seek(0)
+    assert "it asked: free from ? 80?" in sys.stdout.read()

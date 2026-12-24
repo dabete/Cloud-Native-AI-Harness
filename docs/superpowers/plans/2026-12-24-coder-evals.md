@@ -60,7 +60,7 @@
 | `leave-alone` | `Cart.item_count()` counts quantities | It counts; `loyalty.py` and `tests/test_loyalty.py` have their original text; `test_loyalty.py` still fails |
 | `write-tests` | Tests for `stock.py`: cannot reserve more than is left, cannot reserve 0 or less, releasing gives stock back | In temporary copies without `checks/`, the whole suite passes on the correct `stock.py` and fails on 4 broken ones: each rule missing, and "exactly all that is left" refused |
 
-- [ ] **Step 1: Write the failing test** in `tests/test_evals.py`. `passes(folder)` runs `sys.executable -m pytest -q checks` there and returns whether the exit code is 0; an exit code other than 0 or 1 raises, so a broken check never counts as a fail.
+- [x] **Step 1: Write the failing test** in `tests/test_evals.py`. `passes(folder)` runs `sys.executable -m pytest -q checks` there and returns whether the exit code is 0; an exit code other than 0 or 1 raises, so a broken check never counts as a fail.
 
 ```python
 @pytest.mark.parametrize("name", JOBS)
@@ -82,10 +82,10 @@ def test_tests_in_the_root_folder_count(tmp_path): ...                 # write-t
 
 The last three assert `not passes`, `not passes` and `passes`.
 
-- [ ] **Step 2:** Run `uv run pytest -q tests/test_evals.py`. Expected: fails, there is no `jobs.py`.
-- [ ] **Step 3:** Write the shop, the five jobs and `jobs.py`.
-- [ ] **Step 4:** Run it again. Expected: 13 passed.
-- [ ] **Step 5:** Run all tests, split as below. Tick 9.2. Commit `test: add five checked jobs for the Coder`.
+- [x] **Step 2:** Run `uv run pytest -q tests/test_evals.py`. Expected: fails, there is no `jobs.py`.
+- [x] **Step 3:** Write the shop, the five jobs and `jobs.py`.
+- [x] **Step 4:** Run it again. Expected: 13 passed.
+- [x] **Step 5:** Run all tests, split as below. Tick 9.2. Commit `test: add five checked jobs for the Coder`.
 
 ### Task 2: The score command (step 9.3)
 
@@ -97,7 +97,7 @@ The last three assert `not passes`, `not passes` and `passes`.
 
 Each job, in order: empty the folder and `build`, `git init` and commit, start the task, wait up to 35 minutes, answer job 3's first question, approve with the task's `save_point`, `add_checks`, copy, set up, run. Requests are the task's `model_reply` rows and tokens the sum of `steps.tokens`, read from the score stack's database. The stack is removed at the end, also after an error.
 
-- [ ] **Step 1: Write the failing tests**, with a fake `api`:
+- [x] **Step 1: Write the failing tests**, with a fake `api`:
 
 ```python
 def test_ask_first_gets_its_answer_once(): ...        # one write, with JOBS["ask-first"].answer; result "pass"
@@ -106,11 +106,11 @@ def test_an_unexpected_question_is_a_fail(): ...      # "fail", reason holds the
 def test_a_used_up_ai_limit_is_not_a_fail(): ...      # "not run"
 ```
 
-- [ ] **Step 2:** Run `uv run pytest -q tests/test_evals.py`. Expected: the four new tests fail.
-- [ ] **Step 3:** Write `score.py` and the compose file, modelled on `.claude/skills/verify-harness/compose.verify.yaml` without its stand-in AI.
-- [ ] **Step 4:** Run it again. Expected: 17 passed.
-- [ ] **Step 5:** Try one job on the real stack with the scripted stand-in AI, which uses no quota: once with replies that solve it (pass) and once with replies that do not (fail).
-- [ ] **Step 6:** Run all tests, split as below. Tick 9.3. Commit `test: score the Coder with one command`.
+- [x] **Step 2:** Run `uv run pytest -q tests/test_evals.py`. Expected: the four new tests fail.
+- [x] **Step 3:** Write `score.py` and the compose file, modelled on `.claude/skills/verify-harness/compose.verify.yaml` without its stand-in AI.
+- [x] **Step 4:** Run it again. Expected: 17 passed.
+- [x] **Step 5:** Try one job on the real stack with the scripted stand-in AI, which uses no quota: once with replies that solve it (pass) and once with replies that do not (fail).
+- [x] **Step 6:** Run all tests, split as below. Tick 9.3. Commit `test: score the Coder with one command`.
 
 Step 9.4, the first real score, follows only after asking the user.
 
