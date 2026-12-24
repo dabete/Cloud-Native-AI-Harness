@@ -146,6 +146,9 @@ def test_busy_copy_is_left_alone(api, client, monkeypatch, action, function):
     ("continue", {}, ("carry_on", 7)),
     ("packages", {"allow": "true"}, ("answer_packages", 7, True, "")),
     ("packages", {"allow": "false", "reason": "big"}, ("answer_packages", 7, False, "big")),
+    ("internet", {"allow": "true"}, ("answer_internet", 7, True, "", False)),
+    ("internet", {"allow": "true", "again": "true"}, ("answer_internet", 7, True, "", True)),
+    ("internet", {"allow": "false", "reason": "no"}, ("answer_internet", 7, False, "no", False)),
     ("approve", {}, ("approve_task", 7)),
     ("discard", {}, ("discard", 7)),
 ])

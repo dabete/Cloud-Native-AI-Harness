@@ -5,16 +5,22 @@ from contextlib import contextmanager, suppress
 
 import pytest
 
+import harness.coder as coder
 import harness.coder_actions as actions
 from harness.coder_actions import NotNow
 from harness.project_copy import AlreadyApproved, Clash
-from test_coder import (PASSED, Crash, add_six, answers, ask, asks_for_tools, edit, packages, tool_call,  # noqa: F401
-                        world)
+from test_coder import (PASSED, Crash, add_six, answers, ask, asks_for_tools, edit, online, packages,  # noqa: F401
+                        tool_call, world)
 
 QUESTION = {"kind": "question", "call_id": "q", "question": "?"}
 PACKAGES = {"kind": "packages", "call_id": "p", "reason": "r", "added": ["six"], "removed": [], "digest": "pytest"}
+INTERNET = {"kind": "internet", "call_id": "i", "command": "fetch", "reason": "r", "warning": coder.WARNING,
+            "changed": []}
+STARTED = {**INTERNET, "allowed": True, "started": True}
+CUT_OFF = coder.cut_off(STARTED)
 PAUSED = {"kind": "paused", "reason": "You stopped it"}
-STATES = [("pending", None), ("running", None), ("waiting", QUESTION), ("waiting", PACKAGES), ("waiting", PAUSED),
+STATES = [("pending", None), ("running", None), ("waiting", QUESTION), ("waiting", PACKAGES), ("waiting", INTERNET),
+          ("waiting", PAUSED),
           ("done", None), ("failed", None), ("approved", None), ("discarded", None)]
 ALLOWED = {  # action -> states it is allowed in
     "write": {"waiting", "done", "failed"},
@@ -22,6 +28,8 @@ ALLOWED = {  # action -> states it is allowed in
     "carry_on": {("waiting", "paused"), "failed"},
     "allow": {("waiting", "packages")},
     "refuse": {("waiting", "packages")},
+    "allow_internet": {("waiting", "internet")},
+    "refuse_internet": {("waiting", "internet")},
     "approve_task": {"done", ("waiting", "paused")},
     "discard": {"waiting", "done", "failed"},
 }
@@ -31,6 +39,8 @@ RUN = {
     "carry_on": lambda: actions.carry_on(1),
     "allow": lambda: actions.answer_packages(1, True),
     "refuse": lambda: actions.answer_packages(1, False, "no"),
+    "allow_internet": lambda: actions.answer_internet(1, True),
+    "refuse_internet": lambda: actions.answer_internet(1, False, "no"),
     "approve_task": lambda: actions.approve_task(1),
     "discard": lambda: actions.discard(1),
 }
@@ -79,7 +89,7 @@ def where(status, ask):
 def test_every_action_in_every_state(user, action, status, ask):
     user.finish()
     user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [
-        tool_call(ask["call_id"], "ask_user" if ask["kind"] == "question" else "ask_for_packages", {})]}
+        tool_call(ask["call_id"], actions.TOOL[ask["kind"]], {})]}
         if ask and ask["kind"] != "paused" else {"role": "assistant", "content": "x"},
         "tokens": 1, "save_point": None, "finish_reason": "stop"})
     put(user, status, ask)
@@ -173,6 +183,78 @@ def test_refused_packages_tell_the_coder_why(user):
     assert user.status == "pending" and user.task["since_step"] == 0  # no new budget
 
 
+def wants_internet(user, status, ask):
+    user.steps.append({"kind": "model_reply", "content": {"role": "assistant", "tool_calls": [online("i")]},
+                       "tokens": 1, "save_point": None, "finish_reason": "tool_calls"})
+    put(user, status, ask)
+
+
+def test_allowing_the_internet_keeps_the_budget(user):
+    wants_internet(user, "waiting", INTERNET)
+    actions.answer_internet(1, True)
+    assert user.status == "pending" and user.task["ask"] == {**INTERNET, "allowed": True}
+    assert user.task["since_step"] == 0 and len(user.steps) == 1
+
+
+def test_refused_internet_tells_the_coder_why(user):
+    wants_internet(user, "waiting", INTERNET)
+    actions.answer_internet(1, False, "Use the local docs")
+    assert user.messages()[-1] == {
+        "role": "tool", "tool_call_id": "i", "name": "run_with_internet",
+        "content": "The user did not allow this command to use the internet. Their reason: Use the local docs"}
+    assert user.status == "pending" and user.task["ask"] is None and user.task["since_step"] == 0
+
+
+def test_writing_refuses_the_internet(user):
+    wants_internet(user, "waiting", INTERNET)
+    actions.write(1, "Try offline")
+    assert user.messages()[-1]["content"] == (
+        "The user did not allow this command to use the internet. They wrote: Try offline")
+
+
+def test_a_cut_off_command_needs_a_clear_yes(user):
+    """A second click, or an old browser tab, must not run it again."""
+    wants_internet(user, "waiting", CUT_OFF)
+    with pytest.raises(NotNow, match="may already have done its work.*again=true"):
+        actions.answer_internet(1, True)
+    assert user.status == "waiting" and user.task["ask"] == CUT_OFF
+    actions.answer_internet(1, True, again=True)
+    assert user.status == "pending" and user.task["ask"]["allowed"] and "started" not in user.task["ask"]
+
+
+@pytest.mark.parametrize("act", [lambda: actions.answer_internet(1, False), lambda: actions.write(1, "no")])
+def test_refusing_a_cut_off_command_says_it_may_have_run(user, act):
+    wants_internet(user, "waiting", CUT_OFF)
+    act()
+    assert user.messages()[-1]["content"].startswith(coder.CUT_OFF)
+
+
+@pytest.mark.parametrize("ask", [STARTED, {**CUT_OFF, "allowed": True}], ids=["started", "allowed again"])
+@pytest.mark.parametrize("status, act", [("pending", lambda: actions.stop(1)), ("failed", lambda: actions.carry_on(1))])
+def test_the_warning_of_a_cut_off_command_is_never_lost(user, ask, status, act):
+    wants_internet(user, status, ask)
+    act()
+    assert user.status == "waiting" and user.task["ask"] == CUT_OFF
+
+
+def test_writing_after_a_failure_says_the_command_may_have_run(user):
+    wants_internet(user, "failed", STARTED)
+    actions.write(1, "carry on differently")
+    assert [m["content"] for m in user.messages()[1:]] == [coder.CUT_OFF, "carry on differently"]
+
+
+def test_stop_before_it_started_asks_again(user):
+    user.script[:] = [asks_for_tools(online("i")), answers("Done")]
+    user.finish(until="waiting")
+    asked = user.task["ask"]
+    actions.answer_internet(1, True)
+    actions.stop(1)
+    assert user.task["ask"] == PAUSED
+    actions.carry_on(1)
+    user.finish(until="waiting")
+    assert user.task["ask"] == asked and ("fetch", True) not in user.ran
+
+
 def test_approve_then_the_packages_go(user):
     user.finish()
     assert actions.approve_task(1) == {"changed": ["app.py"], "note": None}
@@ -227,6 +309,7 @@ CONVERSATION = [
 , tool_call("3", "run_command", {"command": "x"}),
                    tool_call("4", "write_file", {"name": "n.py", "content": "n"})),
     asks_for_tools(add_six("5"), packages("6")),
+    asks_for_tools(online("8")),
     answers("Done"),
     asks_for_tools(tool_call("7", "write_file", {"name": "app.py", "content": "both"})),
     answers("Fixed both"),
@@ -249,6 +332,9 @@ def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
         with suppress(NotNow):
             actions.answer_packages(1, True)
 
+    def allow_online(w):
+        with suppress(NotNow):
+            actions.answer_internet(1, True, again=bool((w.task["ask"] or {}).get("cut_off")))
 
     def approve(w):
         result = actions.approve_task(1)
@@ -257,7 +343,7 @@ def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
     def finish(name, crash_at=None):
         w = user_fakes(world(CONVERSATION, name=name), monkeypatch)
         w.clash = True
-        w.finish(crash_at=crash_at, actions=[answer, carry_on, allow], until="done")
+        w.finish(crash_at=crash_at, actions=[answer, carry_on, allow, allow_online, allow_online], until="done")
         try:
             approve(w)
         except Crash:
@@ -277,6 +363,7 @@ def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
 
         crashed = finish(f"crash{point}", crash_at=point)
         assert crashed.messages() == first.messages() and crashed.status == "approved", point
+        assert crashed.ran.count(("fetch", True)) <= crashed.permissions, point
 
 
 def test_clash_after_a_half_done_batch_answers_every_call_first(user):

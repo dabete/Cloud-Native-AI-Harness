@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import database as db
 from . import project_copy, sandbox_client
-from .coder import COPIES, KEPT, MESSAGE_TOKENS
+from .coder import COPIES, CUT_OFF, KEPT, MESSAGE_TOKENS, cut_off
 from .python_project import SandboxError, package_list
 from .short_messages import kept_size, tokens
 
@@ -16,7 +16,7 @@ SHORT_ANSWER = 300  # an answer this short is always taken, so a question is nev
 UNANSWERED = "Not run: the task was stopped"
 STATES = {"pending": "working", "running": "working", "waiting": "needs you", "done": "ready to review",
           "failed": "failed", "approved": "approved", "discarded": "discarded"}
-TOOL = {"question": "ask_user", "packages": "ask_for_packages"}
+TOOL = {"question": "ask_user", "packages": "ask_for_packages", "internet": "run_with_internet"}
 
 
 class NotNow(Exception):
@@ -35,6 +35,7 @@ def allowed(status: str, ask: dict | None) -> list[str]:
     if status == "waiting":
         return {"question": ["write", "discard"],
                 "packages": ["write", "allow", "refuse", "discard"],
+                "internet": ["write", "allow_internet", "refuse_internet", "discard"],
                 "paused": ["write", "carry_on", "approve_task", "discard"]}[kind]
     return {"done": ["write", "approve_task", "discard"], "failed": ["write", "carry_on", "discard"]}.get(status, [])
 
@@ -44,6 +45,19 @@ def _require(task, action: str) -> None:
         if task.status in ("pending", "running"):
             raise NotNow("The Coder is working on this task. Stop it first.")
         raise NotNow(f"This cannot be done now: the task is {state(task.status)}.")
+
+
+def _may_have_run(ask: dict | None) -> bool:
+    """The user allowed this command once, it started, and its result was never saved."""
+    return bool(ask and (ask.get("started") or ask.get("cut_off")))
+
+
+def _refusal(ask: dict) -> str:
+    if ask["kind"] == "packages":
+        return "The user did not allow the packages."
+    if _may_have_run(ask):
+        return f"{CUT_OFF} The user did not allow it to run again."
+    return "The user did not allow this command to use the internet."
 
 
 def _carry_on(task, new_budget: bool) -> None:
@@ -57,11 +71,13 @@ def _answer_missing(task, but: str | None = None) -> None:
     replies = [i for i, message in enumerate(task.messages) if message["role"] == "assistant"]
     if not replies:
         return
+    unsure = task.ask["call_id"] if _may_have_run(task.ask) else None
     answered = {m.get("tool_call_id") for m in task.messages[replies[-1]:]}
     for call in task.messages[replies[-1]].get("tool_calls") or []:
         if call["id"] not in answered and call["id"] != but:
             task.add_step("tool_result", {"role": "tool", "tool_call_id": call["id"],
-                                          "name": call["function"]["name"], "content": UNANSWERED})
+                                          "name": call["function"]["name"],
+                                          "content": CUT_OFF if call["id"] == unsure else UNANSWERED})
 
 
 def _check_length(text: str) -> None:
@@ -89,7 +105,7 @@ def write(task_id: int, text: str) -> None:
         asked = ask["call_id"] if ask and ask["kind"] in TOOL else None
         _answer_missing(task, but=asked)
         if asked:
-            content = text if answering else f"The user did not allow the packages. They wrote: {text}"
+            content = text if answering else f"{_refusal(ask)} They wrote: {text}"
             task.add_step("user_answer", {"role": "tool", "tool_call_id": asked, "name": TOOL[ask["kind"]],
                                           "content": content})
             _carry_on(task, new_budget=False)
@@ -101,7 +117,9 @@ def write(task_id: int, text: str) -> None:
 def stop(task_id: int) -> None:
     with db.locked_task(task_id) as task:
         _require(task, "stop")
-        if task.status == "pending":  # no worker has it, so it pauses at once
+        if task.status == "pending" and _may_have_run(task.ask):
+            task.change(status="waiting", ask=cut_off(task.ask), stop=False)
+        elif task.status == "pending":  # no worker has it, so it pauses at once
             task.change(status="waiting", ask={"kind": "paused", "reason": "You stopped it"},
                         outcome="You stopped it", stop=False)
         elif task.stop:
@@ -114,6 +132,10 @@ def carry_on(task_id: int) -> None:
     """Continue a paused or failed task, with a new budget."""
     with db.locked_task(task_id) as task:
         _require(task, "carry_on")
+        if _may_have_run(task.ask):  # it failed while an allowed command ran: that question comes first
+            task.change(status="waiting", ask=cut_off(task.ask), outcome=None, reason=None, stop=False,
+                        since_step=len(task.kinds))
+            return
         _carry_on(task, new_budget=True)
 
 
@@ -131,10 +153,28 @@ def answer_packages(task_id: int, allow: bool, reason: str = "") -> None:
                 raise NotNow("The package list changed since the Coder asked. Refuse, or write to the Coder.")
             task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
         else:
-            text = "The user did not allow the packages." + (f" Their reason: {reason}" if reason else "")
-            task.add_step("user_answer", {"role": "tool", "tool_call_id": task.ask["call_id"],
-                                          "name": "ask_for_packages", "content": text})
-            _carry_on(task, new_budget=False)
+            _refuse(task, reason)
+
+
+def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False) -> None:
+    """`again` is needed to repeat a command that was cut off, so an old click cannot do it by accident."""
+    if reason:
+        _check_length(reason)
+    with db.locked_task(task_id) as task:
+        _require(task, "allow_internet" if allow else "refuse_internet")
+        if not allow:
+            _refuse(task, reason)
+        elif _may_have_run(task.ask) and not again:
+            raise NotNow(f"{CUT_OFF} To run it again, allow it with again=true.")
+        else:
+            task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
+
+
+def _refuse(task, reason: str) -> None:
+    text = _refusal(task.ask) + (f" Their reason: {reason}" if reason else "")
+    task.add_step("user_answer", {"role": "tool", "tool_call_id": task.ask["call_id"],
+                                  "name": TOOL[task.ask["kind"]], "content": text})
+    _carry_on(task, new_budget=False)
 
 
 def approve_task(task_id: int) -> dict:

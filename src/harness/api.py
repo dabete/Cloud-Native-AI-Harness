@@ -88,7 +88,8 @@ def run_in_copy(copy_id: str, command: str = "pytest"):
     return as_text(run_command(copy_id, command))
 
 
-ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve"}  # the routes' names
+ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve", "allow_internet": "allow",
+                "refuse_internet": "refuse"}  # the names the user sees
 ORDER = ["needs you", "ready to review", "failed", "working", "approved", "discarded"]
 
 
@@ -141,6 +142,12 @@ def continue_coder(task_id: int):
 def answer_packages(task_id: int, allow: bool, reason: str = ""):
     """Allow or refuse the packages the Coder asked for."""
     coder_actions.answer_packages(task_id, allow, reason)
+
+
+@app.post("/coder-tasks/{task_id}/internet")
+def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False):
+    """Allow or refuse the internet for the one command the Coder asked for. A command that was cut off needs again."""
+    coder_actions.answer_internet(task_id, allow, reason, again)
 
 
 @app.post("/coder-tasks/{task_id}/approve")

@@ -521,8 +521,7 @@ def allow_internet(w):
     with w.locked(1) as task:
         if task.status != "waiting":
             return
-        ask = {name: value for name, value in task.ask.items() if name != "cut_off"}
-        task.change(status="pending", ask={**ask, "allowed": True}, crashes_from=task.pickups)
+        task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
 
 
 def online(call_id, command="fetch", reason="To read the docs"):
