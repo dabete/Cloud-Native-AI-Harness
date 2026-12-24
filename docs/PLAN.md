@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 6c.1**
+**Next: 6c.2**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -111,15 +111,16 @@ The Coder asks, you allow it, and that one command can use the internet. Design:
 
 ## 6c. Keys for APIs (`feat/api-keys`)
 
-One command with internet can use a key you have named. The AI never sees the key.
+One command with internet can use a key you have named. The AI never sees the key. Design: `superpowers/specs/2026-12-24-api-keys-design.md`
 
-- [ ] **6c.1 Agree the design.** It must settle where keys are kept and what happens if a command prints one.
+- [x] **6c.1 Agree the design.** It must settle where keys are kept and what happens if a command prints one.
   Done when the design is marked approved by the user.
 - [ ] **6c.2 Save a key under a name.** Done when a key can be added and removed, and no request to the app ever returns its value.
 - [ ] **6c.3 Ask for a key by name.** Done when the user sees which key, which command and why, as a separate permission from the internet.
 - [ ] **6c.4 Give it to one command.** Done when only the allowed command receives the key, and the next one does not.
-- [ ] **6c.5 Keep it from the AI.** Done when a command that prints the key leaves no trace of it in the messages to the AI, the saved steps or the logs.
-- [ ] **6c.6 Try it and finish.** Done when a command used a real API with a key on the real stack, the README describes it, and the branch is merged.
+- [ ] **6c.5 Only its own websites.** Done when a command with a key can reach the websites saved with that key and no others.
+- [ ] **6c.6 Keep it from the AI.** Done when a command that prints the key or tries to save it in a file leaves no trace of it in the messages to the AI, the saved steps, the logs or the project copy.
+- [ ] **6c.7 Try it and finish.** Done when a command used a real API with a key on the real stack, the README describes it, and the branch is merged.
 
 ## 7. The web page (`feat/web-page`)
 
