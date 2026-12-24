@@ -30,6 +30,7 @@ class SetupRequest(BaseModel):
 class RunRequest(BaseModel):
     copy_id: str
     command: str
+    internet: bool = False
 
 
 class PythonRequest(BaseModel):
@@ -48,7 +49,7 @@ def setup(request: SetupRequest) -> Result:
 
 @app.post("/run")
 def run(request: RunRequest) -> Result:
-    return run_command(request.copy_id, request.command)
+    return run_command(request.copy_id, request.command, request.internet)
 
 
 @app.post("/stop")

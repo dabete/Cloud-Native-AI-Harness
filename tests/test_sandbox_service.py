@@ -25,11 +25,14 @@ def connected(monkeypatch):
 
 def test_requests_reach_the_sandbox(connected, monkeypatch):
     monkeypatch.setattr(service, "set_up", lambda copy_id, relock: {**RESULT, "output": f"{copy_id} {relock}"})
-    monkeypatch.setattr(service, "run_command", lambda copy_id, command: {**RESULT, "output": f"{copy_id} {command}"})
+    monkeypatch.setattr(service, "run_command", lambda copy_id, command, internet: {
+        **RESULT, "output": f"{copy_id} {command} {internet}"})
     monkeypatch.setattr(service, "run_python", lambda code: f"ran {code}")
     assert sandbox_client.set_up("ab12cd34") == {**RESULT, "output": "ab12cd34 False"}
     assert sandbox_client.set_up("ab12cd34", relock=True) == {**RESULT, "output": "ab12cd34 True"}
-    assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest"}
+    assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest False"}
+    assert sandbox_client.run_command("ab12cd34", "curl x", internet=True) == {
+        **RESULT, "output": "ab12cd34 curl x True"}
     assert tool_definitions.run_python("1") == "ran 1"
 
 

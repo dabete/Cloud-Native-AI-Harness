@@ -87,16 +87,38 @@ def check_limits(options):
     assert "volumes" not in options and not options.get("privileged")
 
 
+def check_fenced(options):
+    """The door is the only way out, and a program's calls to its own server do not go there."""
+    assert options["network_mode"] == "harness_fenced"
+    env = options["environment"]
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        assert env[name] == "http://door:3128"
+    assert env["NO_PROXY"] == env["no_proxy"] == "localhost,127.0.0.1"
+
+
 def test_command_is_shut_in(ready):
     assert sandbox.run_command(ID, "pytest -q") == {"passed": True, "exit_code": 0, "output": "ok"}
     [(_, command, options)] = ready.started
     assert command == ["sh", "-c", "pytest -q"]
     check_limits(options)
     assert options["network_mode"] == "none"
+    assert not [name for name in options["environment"] if "proxy" in name.lower()]
     assert mounts(options) == {"/project": ("harness_copies", ID, False),
                                "/project/.git": ("harness_copies", f"{ID}/.git", True),
                                "/env": ("harness_envs", ID, True)}
     assert (ready.next.waited, ready.next.removed) == (300, True)
+
+
+def test_allowed_command_goes_through_the_door(ready):
+    assert sandbox.run_command(ID, "curl x", internet=True)["passed"]
+    [(_, command, options)] = ready.started
+    assert command == ["sh", "-c", "curl x"]
+    check_limits(options)
+    check_fenced(options)
+    assert mounts(options) == {"/project": ("harness_copies", ID, False),
+                               "/project/.git": ("harness_copies", f"{ID}/.git", True),
+                               "/env": ("harness_envs", ID, True)}
+    assert ready.next.waited == 300
 
 
 def test_setup_never_sees_the_copy(fake, tmp_path):
@@ -106,7 +128,7 @@ def test_setup_never_sees_the_copy(fake, tmp_path):
     assert sandbox.set_up(ID)["passed"]
     [(_, command, options)] = fake.started
     check_limits(options)
-    assert options["network_mode"] == "bridge"
+    check_fenced(options)
     assert mounts(options) == {"/env": ("harness_envs", ID, False)}
     assert command[2].endswith(" && touch /env/ready")
     assert (old / "list" / "requirements.txt").read_text().strip() == "pytest"
@@ -158,6 +180,15 @@ def test_failures_are_explained(ready, container, message):
     ready.next = container
     result = sandbox.run_command(ID, "pytest")
     assert not result["passed"] and message in result["output"]
+
+
+@pytest.mark.parametrize("output", [b"Tunnel connection failed: 403 Private address refused",
+                                    b"Network is unreachable", b"Could not resolve proxy: door"])
+def test_failed_connection_through_the_door_is_explained(ready, output):
+    ready.next = FakeContainer(1, output)
+    assert sandbox.run_command(ID, "curl x", internet=True)["output"].endswith(
+        "Internet goes through a proxy here. Private addresses, programs that ignore the proxy, and connections "
+        "that are not web requests do not work, so this may not be a bug in the code.")
 
 
 def test_connection_note_only_on_failure(ready):

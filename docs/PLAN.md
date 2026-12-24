@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 6b.2**
+**Next: 6b.3**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -102,7 +102,7 @@ Answer the Coder's questions, stop it, give it more budget, ask for changes. Pla
 The Coder asks, you allow it, and that one command can use the internet. Design: `superpowers/specs/2026-12-24-allow-internet-design.md`
 
 - [x] **6b.1 Agree the design.** Done when the design is marked approved by the user.
-- [ ] **6b.2 Build the fence.** A proxy, the door, is the only way out. Done when a sandbox with internet, including the one that installs packages, opens a public website but cannot reach the app (8000), the database (5434), `host.docker.internal` or a home network address. Test each on the real stack.
+- [x] **6b.2 Build the fence.** A proxy, the door, is the only way out. Done when a sandbox with internet, including the one that installs packages, opens a public website but cannot reach the app (8000), the database (5434), `host.docker.internal` or a home network address. Test each on the real stack.
 - [ ] **6b.3 The Coder can ask.** Done when asking makes the task wait and shows the exact command, the reason, the warning and the files the Coder changed.
 - [ ] **6b.4 Allow it once.** Done when the allowed command reaches the internet, exactly as shown, and the next command has none.
 - [ ] **6b.5 Refuse it.** Done when nothing runs, and the Coder gets the refusal and the user's reason, then carries on.

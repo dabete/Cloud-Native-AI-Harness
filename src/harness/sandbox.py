@@ -11,13 +11,15 @@ import docker
 import requests
 from docker.types import LogConfig, Mount
 
+from . import door
 from .python_project import SandboxError, clean_package_list
 
 COPIES = Path("/copies")
 ENVS = Path("/envs")  # each copy's installed packages
-# A second stack on the same computer needs its own three names. The defaults match compose.yaml.
+# A second stack on the same computer needs its own four names. The defaults match compose.yaml.
 COPIES_VOLUME = os.environ.get("COPIES_VOLUME", "harness_copies")
 ENVS_VOLUME = os.environ.get("ENVS_VOLUME", "harness_envs")
+FENCED_NETWORK = os.environ.get("FENCED_NETWORK", "harness_fenced")  # the door is its only way out
 
 IMAGE = "ghcr.io/astral-sh/uv:python3.13-trixie"
 LABEL = os.environ.get("SANDBOX_LABEL", "harness.sandbox")
@@ -27,7 +29,11 @@ KEEP_START, KEEP_END = 5_000, 15_000  # characters of output
 
 NO_INTERNET = re.compile("Temporary failure in name resolution|Name or service not known|"
                          "No address associated with hostname|Network is unreachable|Could not resolve host|"
-                         "Failed to establish a new connection", re.IGNORECASE)
+                         "Failed to establish a new connection|Could not resolve proxy|" + door.REFUSED,
+                         re.IGNORECASE)
+OFFLINE_NOTE = "This sandbox has no internet, so this may not be a bug in the code."
+ONLINE_NOTE = ("Internet goes through a proxy here. Private addresses, programs that ignore the proxy, and connections "
+               "that are not web requests do not work, so this may not be a bug in the code.")
 TIMEOUTS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)  # what wait() raises
 
 UV = {
@@ -36,6 +42,10 @@ UV = {
     "UV_PYTHON_INSTALL_DIR": "/env/python",
     "UV_LINK_MODE": "copy",
 }
+
+_proxy, _own = f"http://door:{door.PORT}", "localhost,127.0.0.1"
+PROXY = {"HTTP_PROXY": _proxy, "HTTPS_PROXY": _proxy, "http_proxy": _proxy, "https_proxy": _proxy,
+         "NO_PROXY": _own, "no_proxy": _own}  # programs disagree on upper or lower case
 
 _starting = threading.Lock()
 _current = {}  # container name -> the newest container with that name
@@ -105,7 +115,7 @@ def _start(client, copy_id: str, command: str, **options):
     return _current[name]
 
 
-def _finish(copy_id: str, container, minutes: int, offline: bool) -> Result:
+def _finish(copy_id: str, container, minutes: int, connection_note: str | None) -> Result:
     name = f"sandbox-{copy_id}"
     replaced = SandboxError("This was stopped because a newer command was started in the same copy.")
     try:
@@ -134,8 +144,8 @@ def _finish(copy_id: str, container, minutes: int, offline: bool) -> Result:
     cut = len(output) - KEEP_START - KEEP_END
     if cut > 0:
         output = f"{output[:KEEP_START]}\n[... {cut} characters cut ...]\n{output[-KEEP_END:]}"
-    if exit_code != 0 and offline and connection_failed:
-        notes.append("This sandbox has no internet, so this may not be a bug in the code.")
+    if exit_code != 0 and connection_note and connection_failed:
+        notes.append(connection_note)
     return {"passed": exit_code == 0, "exit_code": exit_code, "output": "\n\n".join([output, *notes])}
 
 
@@ -156,16 +166,16 @@ def set_up(copy_id: str, relock: bool = False) -> Result:
         # Nothing may start the installed Python here: a package can run code when it starts.
         container = _start(
             client, copy_id, " && ".join([*commands, "touch /env/ready"]),
-            network_mode="bridge",
+            network_mode=FENCED_NETWORK,
             working_dir="/env/list",
-            environment=UV,
+            environment={**UV, **PROXY},
             mounts=[_mount("/env", ENVS_VOLUME, copy_id, read_only=False)],
         )
-    return _finish(copy_id, container, SETUP_MINUTES, offline=False)
+    return _finish(copy_id, container, SETUP_MINUTES, None)
 
 
-def run_command(copy_id: str, command: str) -> Result:
-    """Run a command in the copy with no internet. Its .git and packages are read-only."""
+def run_command(copy_id: str, command: str, internet: bool = False) -> Result:
+    """Run a command in the copy. Its .git and packages are read-only. With internet, only through the door."""
     _check_copy(copy_id)
     client = docker.from_env()
     with _starting:
@@ -174,10 +184,11 @@ def run_command(copy_id: str, command: str) -> Result:
         _remove_old(client, copy_id)
         container = _start(
             client, copy_id, command,
-            network_mode="none",
+            network_mode=FENCED_NETWORK if internet else "none",
             working_dir="/project",
             environment={
                 **UV,
+                **(PROXY if internet else {}),
                 "UV_NO_SYNC": "1",
                 "UV_OFFLINE": "1",
                 "PYTHONDONTWRITEBYTECODE": "1",  # __pycache__ could appear as a change to approve
@@ -191,7 +202,7 @@ def run_command(copy_id: str, command: str) -> Result:
                 _mount("/env", ENVS_VOLUME, copy_id, read_only=True),
             ],
         )
-    return _finish(copy_id, container, COMMAND_MINUTES, offline=True)
+    return _finish(copy_id, container, COMMAND_MINUTES, ONLINE_NOTE if internet else OFFLINE_NOTE)
 
 
 def stop(copy_id: str) -> None:

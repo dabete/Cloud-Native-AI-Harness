@@ -66,10 +66,25 @@ services:
         - envs:/envs
       networks: [sandbox]  # not the database's
       restart: unless-stopped
+      depends_on:
+        door:
+          condition: service_started
+
+  door:
+      build: .
+      command: ["uv", "run", "--no-sync", "python", "-m", "harness.door"]
+      networks: [fenced, outside]  # nothing else joins these, except sandboxes with internet on fenced
+      restart: unless-stopped
 
 networks:
   sandbox:
     internal: true
+  fenced:  # the only network of a sandbox with internet
+    internal: true
+    name: harness_fenced  # sandbox.py uses this name
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated  # or services of Docker's own machine answer
+  outside:
 
 volumes:
   pgdata:

@@ -29,8 +29,8 @@ def set_up(copy_id: str, relock: bool = False) -> "Result":
     return _ask("/setup", 15, copy_id=copy_id, relock=relock)
 
 
-def run_command(copy_id: str, command: str) -> "Result":
-    return _ask("/run", 6, copy_id=copy_id, command=command)
+def run_command(copy_id: str, command: str, internet: bool = False) -> "Result":
+    return _ask("/run", 6, copy_id=copy_id, command=command, internet=internet)
 
 
 def stop(copy_id: str) -> None:
