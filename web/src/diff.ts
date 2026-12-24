@@ -1,7 +1,7 @@
 import type { Task } from "./types.ts"
 
 export type DiffLine = { type: "added" | "removed" | "same" | "place"; text: string }
-export type FileChange = { name: string; note: "new" | "deleted" | "renamed" | "binary" | null; lines: DiffLine[] }
+export type FileChange = { name: string; note: string | null; lines: DiffLine[] }
 
 /** Reads what `git diff` wrote. The counts in each @@ line say where its lines end, so a changed line that looks
  *  like a heading is not taken for one. */
@@ -30,14 +30,21 @@ export function readDiff(diff: string): FileChange[] {
       file.note = "new"
     } else if (line.startsWith("deleted file")) {
       file.note = "deleted"
+    } else if (line.startsWith("rename from ")) {
+      file.name = readName(line.slice(12))
     } else if (line.startsWith("rename to ")) {
-      file.note = "renamed"
+      file.note = `renamed from ${file.name}`
       file.name = readName(line.slice(10))
     } else if (line.startsWith("Binary files ")) {
-      file.note = "binary"
+      file.note = file.note ? `${file.note}, binary` : "binary"
     }
   }
   return files
+}
+
+/** The name, and what happened to the file besides changed lines, so that no deletion goes unseen. */
+export function label(file: FileChange): string {
+  return file.note ? `${file.name} (${file.note})` : file.name
 }
 
 /** `a/NAME b/NAME`: except in a rename, which names both again, the halves are equal. */

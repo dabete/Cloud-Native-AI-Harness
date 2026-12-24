@@ -73,6 +73,13 @@ test("input that is not valid JSON, or not what we expect, is shown as it is", (
     [["Read a file", "{oops"], ["Ran a command", "null"], ["Edited a file", ""]])
 })
 
+test("input that is not text is shown as it was sent, and never stops the page", () => {
+  const odd = { toString: null, valueOf: null }
+  const [, line] = toLines("p", [said(null, ["1", "read_file", { name: odd }])])
+  assert.deepEqual("title" in line && [line.title, line.input],
+    ['Read {"toString":null,"valueOf":null}', 'name: {"toString":null,"valueOf":null}'])
+})
+
 test("a call without a result yet has none", () => {
   const [, line] = toLines("p", [said(null, ["1", "read_file", { name: "a" }])])
   assert.equal("title" in line && line.result, null)

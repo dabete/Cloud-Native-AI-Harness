@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useState } from "react"
 import { useAction } from "./action.ts"
 import { startTask, stop } from "./api.ts"
 import { Conversation } from "./Conversation.tsx"
@@ -28,13 +28,21 @@ export function App() {
   const turnOn = useNotifications(live.tasks, taskId)
   const [wide, setWide] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})  // kept here, so opening another task loses nothing
+  const prompt = drafts.new ?? ""
+  const starting = useAction()  // kept here, so a refusal is still there after opening another task
+  const start = () => void starting.run(async () => {
+    const { id } = await startTask(prompt)
+    setDrafts(all => all.new === prompt ? { ...all, new: "" } : all)
+    if (location.hash === "#new") location.hash = `${id}`
+  })
   return (
     <div className="room">
       {!live.connected && <p className="strip" role="status">Not connected. Trying again...</p>}
       <TaskList tasks={live.tasks} open={taskId} turnOn={turnOn} />
       <div className={wide ? "book wide" : "book"}>
         <main className="page">
-          {place === "new" ? <><header><h1>New task</h1></header><Trust><NewTask connected={live.connected} /></Trust></>
+          {place === "new" ? <><header><h1>New task</h1></header><Trust><NewTask connected={live.connected} prompt={prompt} busy={starting.busy} refusal={starting.refusal} start={start}
+                       setPrompt={text => setDrafts(all => ({ ...all, new: text }))} /></Trust></>
             : place === "keys" ? <Keys />
             : taskId === null ? <div className="scroll"><p>Choose a task, or start a new one.</p></div>
             : live.task && <>
@@ -59,15 +67,11 @@ function Stop({ task, connected }: { task: Task; connected: boolean }) {
                  onClick={() => void run(() => stop(task.id))}>{task.stopping ? "Stopping..." : "Stop"}</button>
 }
 
-function NewTask({ connected }: { connected: boolean }) {
-  const [prompt, setPrompt] = useState("")
-  const { busy, refusal, run } = useAction()
-  function start(event: FormEvent) {
-    event.preventDefault()
-    void run(async () => { location.hash = `${(await startTask(prompt)).id}` })
-  }
+function NewTask({ connected, prompt, setPrompt, busy, refusal, start }: {
+  connected: boolean; prompt: string; setPrompt: (text: string) => void; busy: boolean; refusal: string; start: () => void
+}) {
   return (
-      <form className="scroll" onSubmit={start}>
+      <form className="scroll" onSubmit={event => { event.preventDefault(); start() }}>
         <label htmlFor="prompt">What should the Coder do? It works in a copy of your project.</label>
         <textarea id="prompt" rows={8} maxLength={4000} required autoFocus value={prompt}
                   onChange={event => setPrompt(event.target.value)} />

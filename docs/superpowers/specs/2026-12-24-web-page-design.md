@@ -116,6 +116,10 @@ Changed from the design:
 - A tool line says when something failed or did not run ("Edited cli.py: failed"). Without it, the line would claim work that was not done.
 - An address naming a task that does not exist goes to the start. The browser gives up on such a stream, and the page would have said "Not connected" for ever.
 - Moving in the changes counts as reading them, so a question that arrives then shows only the dot.
+- A task that fails right after an answer still holds the old request, so the page asks only while the state is "needs you".
+- A deleted or renamed file says so in the review, also when it is binary. Before, "logo.png (binary)" hid a deletion.
+- Text typed for a new task is kept like any other draft, and starting one moves the user only if they are still on that screen.
+- While the user has typed directions for a paused or failed task, Continue and Approve are off, because they would drop the text.
 
 Not seen: a real Windows pop-up, because headless Chrome shows none. A stand-in recorded that the right ones are asked for.
 

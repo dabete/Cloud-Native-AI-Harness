@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { approve, getChanges } from "../src/api.ts"
-import { readDiff, testsText } from "../src/diff.ts"
+import { label, readDiff, testsText } from "../src/diff.ts"
 import type { Task, TestRun } from "../src/types.ts"
 
 const brief = (diff: string) => readDiff(diff).map(file => [file.name, file.note, file.lines.length])
@@ -36,12 +36,21 @@ rename to b.py
 diff --git a/pic.png b/pic.png
 new file mode 100644
 Binary files /dev/null and b/pic.png differ
+diff --git a/logo.png b/logo.png
+deleted file mode 100644
+Binary files a/logo.png and /dev/null differ
 diff --git a/empty.txt b/empty.txt
 new file mode 100644
 index 0..1
-`), [["cli.py", null, 4], ["n.txt", "new", 3], ["gone.py", "deleted", 2], ["b.py", "renamed", 0], ["pic.png", "binary", 0],
+`), [["cli.py", null, 4], ["n.txt", "new", 3], ["gone.py", "deleted", 2], ["b.py", "renamed from a.py", 0], ["pic.png", "new, binary", 0],
+    ["logo.png", "deleted, binary", 0],
     ["empty.txt", "new", 0]])
   assert.deepEqual(readDiff(""), [])
+})
+
+test("a file's label says that it was deleted or had another name", () => {
+  assert.equal(label({ name: "logo.png", note: "deleted, binary", lines: [] }), "logo.png (deleted, binary)")
+  assert.equal(label({ name: "cli.py", note: null, lines: [] }), "cli.py")
 })
 
 test("lines keep their kind and text", () => {

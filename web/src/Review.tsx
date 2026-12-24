@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useAction } from "./action.ts"
 import { approve, write, type Changes } from "./api.ts"
 import { Discard } from "./Ask.tsx"
-import { readDiff, testsText } from "./diff.ts"
+import { label, readDiff, testsText } from "./diff.ts"
 import type { Task } from "./types.ts"
 
 export function Tests({ task }: { task: Task }) {
@@ -16,15 +16,15 @@ export function Tests({ task }: { task: Task }) {
   )
 }
 
-export function Review({ task, changes }: { task: Task; changes: Changes | null }) {
-  const names = changes ? readDiff(changes.diff).map(file => file.name) : []
+export function Review({ task, changes, problem }: { task: Task; changes: Changes | null; problem: string }) {
+  const names = changes ? readDiff(changes.diff).map(label) : []
   return (
     <>
       <h2>Summary</h2>
       <p className="words">{task.summary ?? "The Coder wrote no summary."}</p>
       <Tests task={task} />
       <h2>Changes</h2>
-      <p className="words">{changes ? names.length === 0 ? "None." : `${names.length === 1 ? "1 file" : `${names.length} files`}: ${names.join(", ")}` : "Loading..."}</p>
+      <p className="words">{changes ? names.length === 0 ? "None." : `${names.length === 1 ? "1 file" : `${names.length} files`}: ${names.join(", ")}` : problem || "Loading the changes..."}</p>
     </>
   )
 }

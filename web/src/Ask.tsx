@@ -3,6 +3,7 @@ import { useAction } from "./action.ts"
 import { answerInternet, answerPackages, carryOn, discard, listKeys, write, type Changes } from "./api.ts"
 import { SaveKey } from "./Keys.tsx"
 import { Tests, useApprove } from "./Review.tsx"
+import { waitingFor } from "./panel.ts"
 import type { Internet, Packages, Task } from "./types.ts"
 
 type Props = {
@@ -12,7 +13,7 @@ type Props = {
 
 /** Everything the user can answer. The API's `can` decides which buttons exist. */
 export function Ask({ task, connected, draft, setDraft, changes, done }: Props) {
-  const { ask } = task
+  const ask = waitingFor(task)
   const { busy, refusal, run } = useAction()
   const off = busy || !connected
   const approveIt = useApprove(task, changes, done)
@@ -42,6 +43,7 @@ export function Ask({ task, connected, draft, setDraft, changes, done }: Props) 
     body = <InternetRequest {...{ task, ask, off, act, box, send, last, draft }} />
   } else {
     const failed = task.state === "failed"
+    const typed = draft.trim() !== ""  // continuing or approving would drop these words
     body = <>
       <h2>{failed ? "The task failed" : "The Coder paused"}</h2>
       <p className="words">{failed ? task.reason : ask?.reason}</p>
@@ -49,10 +51,11 @@ export function Ask({ task, connected, draft, setDraft, changes, done }: Props) 
       {box("Tell the Coder what to do next, or let it continue", true)}
       <div className="row">
         {send("Send")}
-        {task.can.includes("continue") && <button disabled={off} onClick={() => act(() => carryOn(task.id))}>Continue</button>}
-        {task.can.includes("approve") && <button disabled={off || !changes} onClick={() => act(approveIt)}>Approve the work so far</button>}
+        {task.can.includes("continue") && <button disabled={off || typed} onClick={() => act(() => carryOn(task.id))}>Continue</button>}
+        {task.can.includes("approve") && <button disabled={off || typed || !changes} onClick={() => act(approveIt)}>Approve the work so far</button>}
         {last}
       </div>
+      {typed && <p>Send your message, or clear it to use the other buttons.</p>}
     </>
   }
   return <>{body}{refusal && <p className="refusal" role="alert">{refusal}</p>}</>

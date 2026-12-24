@@ -25,9 +25,14 @@ function did(call: ToolCall, step: Step | undefined): Omit<Did, "key"> {
   const result = step ? step.content.content ?? "" : null
   return {
     title: title(call.function.name, args ?? {}, result, step?.kind === "user_answer"),
-    input: args ? Object.entries(args).map(([name, value]) => `${name}: ${value}`).join("\n") : text,
+    input: args ? Object.entries(args).map(([name, value]) => `${name}: ${asText(value)}`).join("\n") : text,
     result,
   }
+}
+
+/** Not `${value}`: an object can lack toString, and that error would stop the whole page. */
+function asText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value)
 }
 
 /** The AI writes these arguments, so they can be anything. */
@@ -41,13 +46,13 @@ function read(text: string): Record<string, unknown> | null {
 }
 
 function title(tool: string, args: Record<string, unknown>, result: string | null, answered: boolean): string {
-  const file = args.name ?? "a file"
-  const command = args.command ?? "a command"
+  const file = asText(args.name ?? "a file")
+  const command = asText(args.command ?? "a command")
   const refused = result?.includes("The user did not allow")
   const ended = result === null ? "" : outcome(result, tool === "run_command" || tool === "run_with_internet")
   switch (tool) {
     case "list_files": return `Listed the files${ended}`
-    case "search": return `Searched for "${args.text ?? ""}"${ended}`
+    case "search": return `Searched for "${asText(args.text ?? "")}"${ended}`
     case "read_file": return `Read ${file}${ended}`
     case "edit_file": return `Edited ${file}${ended}`
     case "write_file": return `Wrote ${file}${ended}`

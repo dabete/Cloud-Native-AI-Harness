@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { afterEach, test } from "node:test"
 import { answerInternet, answerPackages, saveKey } from "../src/api.ts"
-import { firstTab, hasDot, openTab } from "../src/panel.ts"
+import { firstTab, hasDot, openTab, waitingFor } from "../src/panel.ts"
 import type { Ask, Internet, Packages, Task } from "../src/types.ts"
 
 const task = (state: string, ask: Partial<Ask> | null = null) => ({ id: 7, state, ask }) as Task
@@ -12,6 +12,12 @@ test("the first tab follows what the task needs", () => {
     task("needs you", { kind: "paused" }), task("ready to review"), task("failed"), task("working"), task("approved"),
     task("discarded")].map(firstTab),
   ["Question", "Permission", "Permission", "Paused", "Review", "Failed", null, null, null])
+})
+
+test("a request left over from before a failure is no longer waiting", () => {
+  assert.equal(waitingFor(asking), asking.ask)
+  assert.equal(waitingFor(task("failed", { kind: "packages" })), null)
+  assert.equal(waitingFor(task("working", { kind: "internet" })), null)
 })
 
 test("a new question opens its tab, but does not move someone reading the changes", () => {

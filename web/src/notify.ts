@@ -15,6 +15,12 @@ export function news(before: ListedTask[] | null, now: ListedTask[], looking: nu
   return now.filter(task => task.state in TITLES && states.get(task.id) !== task.state && task.id !== looking)
 }
 
+/** The tasks whose notification no longer says how they are. */
+export function over(shown: Map<number, { state: string }>, now: ListedTask[]): number[] {
+  const states = new Map(now.map(task => [task.id, task.state]))
+  return [...shown].filter(([id, { state }]) => states.get(id) !== state).map(([id]) => id)
+}
+
 export function pageTitle(tasks: ListedTask[]): string {
   const count = tasks.filter(task => task.state === "needs you").length
   return count > 0 ? `(${count}) Needs you` : "Coder"
@@ -24,15 +30,22 @@ export function pageTitle(tasks: ListedTask[]): string {
 export function useNotifications(tasks: ListedTask[], open: number | null): (() => void) | null {
   const supported = "Notification" in window
   const [asked, setAsked] = useState(!supported || Notification.permission !== "default")
+  const showing = useRef(new Map<number, { state: string; close: () => void }>())
   const before = useRef<ListedTask[] | null>(null)
   useEffect(() => {
     if (tasks === empty.tasks) return  // the list has not arrived yet
     document.title = pageTitle(tasks)
+    // closed, because a second question replacing an open notification would appear without a pop-up
+    for (const id of over(showing.current, tasks)) {
+      showing.current.get(id)?.close()
+      showing.current.delete(id)
+    }
     const looking = document.visibilityState === "visible" && document.hasFocus() ? open : null
     for (const task of news(before.current, tasks, looking)) {
       if (!supported || Notification.permission !== "granted") break
       // two open tabs use the same tag, so the user gets one notification
       const shown = new Notification(TITLES[task.state], { body: short(task.prompt), tag: `${task.id} ${task.state}` })
+      showing.current.set(task.id, { state: task.state, close: () => shown.close() })
       shown.onclick = () => {
         window.focus()
         location.hash = `${task.id}`

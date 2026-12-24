@@ -1,7 +1,7 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Ask } from "./Ask.tsx"
 import { Changes, useChanges } from "./Changes.tsx"
-import { firstTab, hasDot, openTab } from "./panel.ts"
+import { firstTab, hasDot, openTab, waitingFor } from "./panel.ts"
 import { Decide, Review } from "./Review.tsx"
 import type { Task } from "./types.ts"
 
@@ -17,7 +17,8 @@ export function Panel({ task, steps, connected, drafts, setDraft, wide, setWide 
   const loaded = useChanges(task, connected)
   const first = firstTab(task)
   const open = openTab(task, reading)
-  const ask = task.ask
+  const ask = waitingFor(task)
+  useEffect(() => { if (first) setNotice("") }, [first])  // it was about the work before this
   // names one question, so what was typed for it is never sent as the answer to another
   const question = `${task.id} ${first} ${!ask || ask.kind === "paused" ? steps : ask.kind === "internet" ? ask.id : ask.call_id}`
   const shared = {
@@ -36,7 +37,7 @@ export function Panel({ task, steps, connected, drafts, setDraft, wide, setWide 
       <div className="scroll" role="tabpanel" key={open} onScroll={open === "changes" ? () => setReading(true) : undefined}>
         {!first && notice && <p className="notice" role="status">{notice}</p>}
         {open === "changes" ? <Changes {...loaded} />
-          : first === "Review" ? <Review task={task} changes={loaded.changes} />
+          : first === "Review" ? <Review task={task} {...loaded} />
           : <Ask key={question} {...shared} />}
       </div>
       {first === "Review" && <Decide key={question} {...shared} />}
