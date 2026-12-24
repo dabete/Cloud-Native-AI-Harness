@@ -209,6 +209,26 @@ Going from 2 to 4 workers changes nothing because the workers hit Groq's free-ti
 during the 4-worker run they waited on it about 40 times. With a higher rate limit, more workers
 would keep helping.
 
+### Score the Coder
+
+Five small jobs in a made-up shop, each checked by tests the Coder never sees: fix a bug, add a feature across files,
+ask when something only the user knows is missing, leave an unrelated failing test alone, and write tests that notice
+broken code. Rerun them after a change, or with another AI. No score has been recorded yet.
+
+```
+uv run python bench/score.py                      # all jobs
+uv run python bench/score.py fix-bug ask-first    # only these
+```
+
+- It prints pass, fail or not run for each job, with the requests and tokens used, and keeps each conversation and its
+  changes in `logs/score/`.
+- It uses the AI in `.env`, not the one saved on the page, and that AI's quota: roughly 60 to 95 requests for all
+  jobs. On a free plan, spread the jobs over two days.
+- It starts its own stack on port 8020 with a throwaway project and removes both afterwards. Your project and tasks
+  are not touched.
+- Each job runs once, and an AI does not do the same thing every time, so small differences between two scores mean
+  little.
+
 ## Security: who can control Docker
 
 Starting a sandbox needs the Docker socket (`/var/run/docker.sock`), which gives full control of Docker

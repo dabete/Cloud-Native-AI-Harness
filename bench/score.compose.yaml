@@ -1,0 +1,39 @@
+# Laid over compose.yaml by score.py, so scoring runs beside the normal stack and shares nothing with it.
+services:
+  db:
+    ports: !reset []
+
+  api:
+    ports: !override
+      - "127.0.0.1:8020:8000"
+    healthcheck:
+      test: [CMD, .venv/bin/python, -c, "import urllib.request as u; u.urlopen('http://localhost:8000/coder-tasks')"]
+      interval: 1s
+      retries: 60
+
+  worker:
+    deploy:
+      replicas: 1  # one job at a time
+    depends_on:
+      api:
+        condition: service_healthy
+
+  sandbox:
+    environment:
+      COPIES_VOLUME: harness_score_copies
+      ENVS_VOLUME: harness_score_envs
+      SANDBOX_LABEL: harness.score
+      FENCED_NETWORK: harness_score_fenced
+      KEYED_NETWORK: harness_score_keyed
+
+networks:
+  fenced:
+    name: harness_score_fenced
+  keyed:
+    name: harness_score_keyed
+
+volumes:
+  copies:
+    name: harness_score_copies
+  envs:
+    name: harness_score_envs
