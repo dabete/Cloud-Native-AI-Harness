@@ -99,5 +99,5 @@ Tried on the real stack on 2026-12-24, in a browser, with a stand-in AI (0 Groq 
 Found by a review afterwards, and fixed:
 
 - Some mistyped addresses, such as `http://192.168.1.300/v1`, could be saved. They would have blanked the page and stopped one worker after another. They are now refused, and settings a worker cannot use fail the task, not the worker.
-- A paused task could fail after switching AI, because replies are saved with the first AI's private fields and the second may refuse those. When an AI refuses a conversation, it is sent once more with only the common fields. The saved steps do not change. Tested offline only, not with two real AIs.
+- A paused task could fail after switching AI, because replies are saved with the first AI's private fields and the second may refuse those. When an AI refuses a conversation, it is sent once more with only the common fields. The saved steps do not change. Tested with a stand-in AI that refuses such fields, not with two real AIs.
 - "The key was refused" is now said only for error 401. Some services answer 403 for a model or country the account may not use, so then the AI's own words are shown.
