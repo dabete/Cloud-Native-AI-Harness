@@ -155,6 +155,12 @@ def changes_between(copies: Path, copy_id: str, old: str, new: str) -> str:
     return _git(copy, "diff", "--no-color", old, new).decode("utf-8", errors="replace")
 
 
+def changed_files(copies: Path, copy_id: str, old: str, new: str) -> list[str]:
+    """The names of the files that differ between two save points."""
+    copy, _ = _open(copies, copy_id)
+    return sorted(_names(copy, "diff", "--name-only", "-z", "--no-renames", old, new))
+
+
 def is_ignored(copies: Path, copy_id: str, name: str) -> bool:
     copy, _ = _open(copies, copy_id)
     return bool(_git(copy, "check-ignore", "--", name, ok=(0, 1)).strip())

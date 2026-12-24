@@ -58,6 +58,7 @@ class World:
         self.task = {"copy_id": ID, "before": None, "after": None, "outcome": None, "ask": None, "stop": False,
                      "base": None, "packages": None, "since_step": 0, "crashes_from": 0}
         self.relocks, self.stop_after = [], None
+        self.ran, self.permissions, self.asked_again = [], 0, False
         self.pickup, self.points, self.crash_at = 0, 0, None
         self.saved_files = {"start": self.files()}
         self.logger = Logger(tmp_path / "run.jsonl")
@@ -67,7 +68,10 @@ class World:
         fakes = {
             coder.project_copy: {"base": lambda copies, copy_id: "start",
                                  "save_point": self.point(self.save_point), "restore": self.point(self.restore),
-                                 "is_ignored": lambda copies, copy_id, name: name.endswith(".log")},
+                                 "is_ignored": lambda copies, copy_id, name: name.endswith(".log"),
+                                 "changed_files": lambda copies, copy_id, old, new: sorted(
+                                     name for name in {*self.saved_files[old], *self.saved_files[new]}
+                                     if self.saved_files[old].get(name) != self.saved_files[new].get(name))},
             coder: {"package_list": lambda copy: self.package_list()},
             coder.sandbox_client: {"stop": self.point(lambda copy_id: self.calls.append("stop")),
                                    "set_up": self.point(lambda copy_id, relock=False: (
@@ -141,7 +145,8 @@ class World:
         entries = sorted(listed.read_text().split()) if listed.exists() else ["pytest"]
         return {"entries": entries, "digest": " ".join(entries)}
 
-    def run_command(self, copy_id, command):
+    def run_command(self, copy_id, command, internet=False):
+        self.ran.append((command, internet))
         if command.startswith("pytest"):
             (self.copy / "leftover.txt").write_text("x")
             return self.tests()
@@ -194,6 +199,9 @@ class World:
         yield locked
         self.maybe_crash()
         self.steps += steps
+        ask = state["ask"] or {}
+        self.permissions += bool(ask.get("allowed") and not (self.task["ask"] or {}).get("allowed"))
+        self.asked_again = self.asked_again or bool(ask.get("cut_off"))
         self.status = state.pop("status")
         self.task.update({name: state[name] for name in self.task})
         self.maybe_crash()
@@ -348,7 +356,7 @@ def test_tool_errors_are_text(world, call):
 
 def test_long_command_output_is_cut(world, monkeypatch):
     w = world([asks_for_tools(tool_call("1", "run_command", {"command": "x"})), answers("Done")])
-    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command: {
+    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet: {
         "passed": True, "exit_code": 0, "output": "START" + "x" * 20_000 + "END"})
     content = w.finish().messages[1]["content"]
     assert "START" in content and content.endswith("END") and len(content) < 6_200
@@ -509,6 +517,18 @@ def allow(w):
         task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
 
 
+def allow_internet(w):
+    with w.locked(1) as task:
+        if task.status != "waiting":
+            return
+        ask = {name: value for name, value in task.ask.items() if name != "cut_off"}
+        task.change(status="pending", ask={**ask, "allowed": True}, crashes_from=task.pickups)
+
+
+def online(call_id, command="fetch", reason="To read the docs"):
+    return tool_call(call_id, "run_with_internet", {"command": command, "reason": reason})
+
+
 def ask(call_id, question="Percent or amount?"):
     return tool_call(call_id, "ask_user", {"question": question})
 
@@ -655,6 +675,79 @@ def test_after_a_clash_users_own_packages_install_without_asking(world):
         task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
     result = w.finish()
     assert result.packages["entries"] == ["pytest", "requests"] and w.relocks == [False, False]
+
+
+ASKED = {"kind": "internet", "call_id": "2", "command": "fetch", "reason": "To read the docs",
+         "warning": coder.WARNING, "changed": ["app.py"]}
+ONLINE = [asks_for_tools(online("2"), edit("1", "a - b", "a + b")), answers("Done")]
+
+
+def test_internet_is_asked_for_and_used_once(world):
+    w = world([ONLINE[0], asks_for_tools(tool_call("3", "run_command", {"command": "next"})), answers("Done")])
+    w.finish(until="waiting")
+    assert w.task["ask"] == ASKED and ("fetch", True) not in w.ran
+    result = w.finish(actions=[allow_internet])
+    assert [ran for ran in w.ran if not ran[0].startswith("pytest")] == [("fetch", True), ("next", False)]
+    assert result.messages[2] == {"role": "tool", "tool_call_id": "2", "name": "run_with_internet",
+                                  "content": "Passed (exit code 0)\n\nmade it"}
+    assert result.files["made.txt"] == b"made\r\nmade\r\n" and result.ask is None
+
+
+@pytest.mark.parametrize("command, reason", [("", "r"), ("c", " "), ("c" * 1001, "r"), ("c", "r" * 1001)])
+def test_empty_or_long_internet_request_is_an_error(world, command, reason):
+    w = world([asks_for_tools(online("1", command, reason)), answers("Done")])
+    assert "must have 1 to 1000 characters" in w.finish().messages[1]["content"]
+
+
+def test_internet_needs_installed_packages(world, monkeypatch):
+    w = world([asks_for_tools(online("1")), answers("Done")])
+    monkeypatch.setattr(w, "set_up", refuse)
+    assert w.finish().messages[1]["content"] == (
+        "Error: The project's packages are not installed, so commands cannot run")
+
+
+def online_only(w, monkeypatch, action):
+    """Replace what an allowed command does; other commands stay as they are."""
+    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet=False: (
+        action() if internet else w.run_command(copy_id, command)))
+
+
+def test_long_online_output_is_cut(world, monkeypatch):
+    w = world(ONLINE)
+    online_only(w, monkeypatch, lambda: {
+        "passed": True, "exit_code": 0, "output": "START" + "x" * 20_000 + "END"})
+    content = w.finish(actions=[allow_internet]).messages[2]["content"]
+    assert "START" in content and content.endswith("END") and len(content) < 6_200
+    assert w.steps[2]["kind"] == "tool_result"  # the user's answers are never shortened; this must be
+
+
+def test_sandbox_lost_while_online_asks_again(world, monkeypatch):
+    w = world(ONLINE)
+    online_only(w, monkeypatch, refuse_service)
+    w.finish(actions=[allow_internet], until="waiting")
+    assert w.task["ask"] == {**ASKED, "cut_off": True, "warning": f"{coder.CUT_OFF} {coder.WARNING}"}
+    assert w.files() == {"app.py": b"return a + b\r\n"} and len(w.steps) == 2
+
+
+def test_refused_command_is_explained(world, monkeypatch):
+    w = world(ONLINE)
+    online_only(w, monkeypatch, refuse)
+    assert w.finish(actions=[allow_internet]).messages[2]["content"] == "Error: no list"
+
+
+def test_a_crash_anywhere_never_runs_an_allowed_command_twice(world):
+    actions = [allow_internet, allow_internet]  # the second is needed only when the user is asked again
+    first = world(ONLINE, name="no-crash")
+    expected = first.finish(actions=actions)
+    assert (first.permissions, first.ran.count(("fetch", True)), first.asked_again) == (1, 1, False)
+    asked_again = 0
+    for point in range(1, first.points + 1):
+        w = world(ONLINE, name=f"crash{point}")
+        assert w.finish(crash_at=point, actions=actions) == expected, point
+        assert w.ran.count(("fetch", True)) <= w.permissions, point
+        assert w.permissions == 1 + w.asked_again, point
+        asked_again += w.asked_again
+    assert asked_again >= 3  # just before the command, just after it, and before its result is saved
 
 
 PAUSING = [

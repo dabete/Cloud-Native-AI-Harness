@@ -445,6 +445,18 @@ def test_changes_between_reads_no_files(project, copies):
     assert "a.txt" in diff and "b.txt" not in diff
 
 
+def test_changed_files_names_new_edited_and_deleted(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    copy = copies / copy_id
+    first = sorted(p.name for p in copy.iterdir() if p.is_file() and p.name != ".gitignore")
+    (copy / first[0]).unlink()
+    (copy / first[1]).write_bytes(b"edited\n")
+    (copy / "zz-new.txt").write_bytes(b"new\n")
+    work = save_point(copies, copy_id, base(copies, copy_id))
+    (copy / "later.txt").write_bytes(b"not saved\n")
+    assert project_copy.changed_files(copies, copy_id, base(copies, copy_id), work) == [*first[:2], "zz-new.txt"]
+
+
 def test_is_ignored(project, copies):
     copy_id = make_copy(project, copies, "here")
     assert project_copy.is_ignored(copies, copy_id, "secret.txt")

@@ -20,10 +20,12 @@ LIMITS = Config(max_llm_calls=25, max_tool_calls=100, max_seconds=1800.0, max_to
 MESSAGE_TOKENS = int(os.environ.get("AI_MESSAGE_TOKENS") or 6000)  # Groq's free tier refuses more than 8000
 MAX_FEEDBACK = 2
 KEEP_START, KEEP_END = 1_500, 4_500  # characters of a command's output
-ASKS = ("ask_user", "ask_for_packages")
+ASKS = ("ask_user", "ask_for_packages", "run_with_internet")
 LONGEST_ASK = 1_000  # characters
 KEPT = ("user_message", "user_answer", "clash")  # steps that are always sent word for word
 USERS = ("user_message", "user_answer")  # after one of these, feedback is counted again
+WARNING = "It can read and send anything in this project copy."
+CUT_OFF = "This command was cut off and may already have done its work."
 NOTHING_INSTALLED = {"entries": [], "digest": None, "original": None, "ready": False}
 
 INSTRUCTIONS = """\
@@ -82,14 +84,18 @@ class CoderTools(BasicTools):
                 question="The question, with the choices and the one you would pick. At most 1,000 characters"),
         _schema("ask_for_packages", "Ask the user to allow the packages you added to the project's package list",
                 reason="Why they are needed, at most 1,000 characters"),
+        _schema("run_with_internet", "Ask the user to let one command use the internet, and wait for the result",
+                command="The exact command, at most 1,000 characters",
+                reason="Why it needs the internet, at most 1,000 characters"),
     ]
     CHANGE_NOTHING = ("list_files", "search", "read_file", *ASKS)
     OWN = ("run_command", "write_file", *ASKS)
 
-    def __init__(self, task_id: int, pickup: int, copy_id: str, before: TestRun, latest: str,
+    def __init__(self, task_id: int, pickup: int, copy_id: str, before: TestRun, start: str, latest: str,
                  packages: dict, kept: frozenset[int] = frozenset()):
         self._task_id, self._pickup, self._copy_id = task_id, pickup, copy_id
         self._before, self._latest, self._packages, self._kept = before, latest, packages, kept
+        self._start = start
         self._files = CoderFiles(COPIES, copy_id)
         self._may_have_changed = False
         self._call_id = self._first_ask = None
@@ -157,10 +163,18 @@ class CoderTools(BasicTools):
             "digest": now["digest"],
         })
 
+    def run_with_internet(self, command: str, reason: str) -> str:
+        self._check_ask(command, "command")
+        self._check_ask(reason, "reason")
+        if not self._packages["ready"]:
+            raise ValueError("The project's packages are not installed, so commands cannot run")
+        raise NeedsUser({
+            "kind": "internet", "call_id": self._call_id, "command": command, "reason": reason, "warning": WARNING,
+            "changed": project_copy.changed_files(COPIES, self._copy_id, self._start, self._latest),
+        })
+
     def run_command(self, command: str) -> str:
-        text = sandbox_client.as_text(sandbox_client.run_command(self._copy_id, command))
-        cut = len(text) - KEEP_START - KEEP_END
-        return text if cut <= 0 else f"{text[:KEEP_START]}\n[... {cut} characters cut ...]\n{text[-KEEP_END:]}"
+        return _run(self._copy_id, command)
 
     def save_point(self) -> str:
         if self._may_have_changed:
@@ -194,6 +208,12 @@ class CoderTools(BasicTools):
         return ("test_feedback", f"I ran the tests after your answer. {problem}\nFix the cause, then answer again.\n\n"
                 f"{after['output'][-3000:]}")
 
+
+
+def _run(copy_id: str, command: str, internet: bool = False) -> str:
+    text = sandbox_client.as_text(sandbox_client.run_command(copy_id, command, internet=internet))
+    cut = len(text) - KEEP_START - KEEP_END
+    return text if cut <= 0 else f"{text[:KEEP_START]}\n[... {cut} characters cut ...]\n{text[-KEEP_END:]}"
 
 
 def _set_up(copy_id: str, wanted: Packages | None, previous: dict | None, original: str | None = None,
@@ -271,6 +291,36 @@ def _install_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, package
     return packages
 
 
+def cut_off(ask: dict) -> dict:
+    """The question to ask again, after an allowed command started and nobody knows how far it got."""
+    kept = {name: value for name, value in ask.items() if name not in ("allowed", "started")}
+    return {**kept, "cut_off": True, "warning": f"{CUT_OFF} {WARNING}"}
+
+
+def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str) -> str | None:
+    """Run the command the user allowed, at most once. Returns the new save point, or None to ask the user again."""
+    if not ask.get("started"):
+        with db.locked_task(task_id, pickup) as task:
+            task.change(ask={**ask, "started": True})  # first, so a crash from here on is noticed
+        try:
+            text = _run(copy_id, ask["command"], internet=True)
+        except SandboxUnavailable:
+            text = None
+        except SandboxError as error:
+            text = f"Error: {error}"
+        if text is not None:
+            latest = project_copy.save_point(COPIES, copy_id, latest)
+            with db.locked_task(task_id, pickup) as task:
+                # not a user_answer: those are never shortened, and this can be long
+                task.add_step("tool_result", {"role": "tool", "tool_call_id": ask["call_id"],
+                                              "name": "run_with_internet", "content": text}, save_point=latest)
+                task.change(ask=None)
+            return latest
+    with db.locked_task(task_id, pickup) as task:
+        task.change(status="waiting", ask=cut_off(ask), stop=False)
+    return None
+
+
 def _stop_old_command(copy_id: str) -> None:
     """After a restart of everything, the sandbox service can take a while to answer."""
     for _ in range(30):
@@ -304,12 +354,17 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
 
         before, packages = _first_test_run(copy_id, start, latest, packages)
         db.save_coder_task(task_id, pickup, before=before, packages=packages)
-    if task["ask"] and task["ask"].get("allowed"):
-        packages = _install_allowed(task_id, pickup, copy_id, task["ask"], packages)
+    allowed = task["ask"] if task["ask"] and task["ask"].get("allowed") else None
+    if allowed and allowed["kind"] == "packages":
+        packages = _install_allowed(task_id, pickup, copy_id, allowed, packages)
+    elif allowed:
+        latest = _run_allowed(task_id, pickup, copy_id, allowed, latest)
+        if latest is None:
+            return
 
     (saved, last_step_number, last_reply) = resume(task_id)
     kept = frozenset({1} | {i + 2 for i, kind in enumerate(db.step_kinds(task_id)) if kind in KEPT})
-    toolset = CoderTools(task_id, pickup, copy_id, before, latest, packages, kept)
+    toolset = CoderTools(task_id, pickup, copy_id, before, start, latest, packages, kept)
     outcome = "out of budget"
     try:
         run_task(
