@@ -153,6 +153,38 @@ def get_coder_task(task_id):
         return row and dict(zip(columns, row))
 
 
+def read_task(task_id, after):
+    """A Coder task, its steps after number `after`, its save point and the last thing the Coder said without using
+    a tool. All from one moment, so the state never belongs to other steps. None if there is no such task."""
+    columns = ("prompt", "status", "reason", *CODER_COLUMNS)
+    with psycopg.connect(DB_URL) as conn:
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        row = conn.execute(
+            f"SELECT {', '.join(columns)} FROM coder_tasks JOIN tasks ON id = task_id WHERE task_id = %s", (task_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        steps = conn.execute(
+            "SELECT step_number, kind, content FROM steps WHERE task_id = %s AND step_number > %s ORDER BY step_number",
+            (task_id, after),
+        ).fetchall()
+        save_point = conn.execute(
+            "SELECT save_point FROM steps WHERE task_id = %s AND save_point IS NOT NULL "
+            "ORDER BY step_number DESC LIMIT 1", (task_id,)
+        ).fetchone()
+        answer = conn.execute(
+            """
+            SELECT content->>'content' FROM steps
+            WHERE task_id = %s AND content->>'role' = 'assistant' AND content->>'content' <> ''
+                AND coalesce(content->'tool_calls', '[]') IN ('[]', 'null')
+            ORDER BY step_number DESC LIMIT 1
+        """,
+            (task_id,),
+        ).fetchone()
+        return {"task": dict(zip(columns, row)), "steps": steps, "save_point": save_point and save_point[0],
+                "answer": answer and answer[0]}
+
+
 class LockedTask:
     """A Coder task whose rows stay locked until the `with` block ends. Changes are saved together then."""
 

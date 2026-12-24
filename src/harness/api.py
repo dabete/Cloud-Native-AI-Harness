@@ -2,14 +2,16 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import coder_actions, sandbox_client
 from .database import *
+from .events import updates
 from .keys import explain_mistake
 from .project_copy import Clash, CopyError, UnknownCopy, approve, base, changes_between, make_copy, show_changes
 from .python_project import SandboxError
@@ -250,6 +252,24 @@ def check_coder_task(task_id: int):
                and not step.get("tool_calls")]
     return {**task_view(task_id, coder_task, last_save_point(task_id), answers[-1] if answers else None),
             "steps": steps}
+
+
+def check_task_exists(task: int | None = None):
+    if task is not None and read_task(task, 0) is None:  # before the stream starts, while a 404 is still possible
+        raise UnknownTask("There is no Coder task with that ID.")
+
+
+@app.get("/events", response_class=EventSourceResponse, dependencies=[Depends(check_task_exists)])
+async def events(task: int | None = None, after: int = 0, last_event_id: str = Header("")):
+    """What the web page listens to: the task list, and the open task's steps after number `after` and its state."""
+    def read_open(last: int):
+        found = read_task(task, last)
+        steps = [{"number": number, "kind": kind, "content": content} for number, kind, content in found["steps"]]
+        return steps, task_view(task, found["task"], found["save_point"], found["answer"])
+
+    after = int(last_event_id) if last_event_id.isdecimal() else after
+    async for message in updates(list_tasks, read_open if task is not None else None, after):
+        yield message
 
 
 @app.post("/tasks")
