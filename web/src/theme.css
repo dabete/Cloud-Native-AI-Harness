@@ -98,8 +98,20 @@ pre { margin: 6px 0; padding: 10px; max-height: 320px; overflow: auto; backgroun
 .scroll > p, .scroll form > p { margin-bottom: 10px; }
 .words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .command { background: var(--edge); color: var(--on-wood); border: 0; margin-bottom: 10px; }
+.tests { margin-bottom: 16px; }
+.tests summary { cursor: pointer; color: var(--ink-quiet); }
 .names { margin: 0 0 10px 20px; overflow-wrap: anywhere; }
 .missing { margin-top: 14px; padding: 12px; background: var(--note); }
+.tabs .wider { margin-left: auto; }
+.notice { padding: 10px 14px; background: var(--added); border-left: 6px solid var(--go); white-space: pre-wrap; }
+.decide { flex: none; margin: 0 20px 0 28px; padding: 2px 4px 14px; border-top: 3px solid var(--line); }
+.decide label { margin-top: 10px; }
+.file { margin-bottom: 12px; background: var(--page-bright); border: 2px solid var(--line); }
+.file summary { cursor: pointer; padding: 7px 12px; overflow-wrap: anywhere; }
+.file p { padding: 0 12px 8px; }
+.file pre { margin: 0; padding: 6px 0; max-height: none; border: 0; border-top: 2px solid var(--line); white-space: pre; overflow-wrap: normal; }
+.file span { display: block; width: max-content; min-width: 100%; padding: 0 12px; }
+.added { background: var(--added); } .removed { background: var(--removed); } .place { color: var(--ink-quiet); }
 .keys { list-style: none; margin: 0 0 20px; }
 .keys li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 8px 0; border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
 .fields label { margin-bottom: 12px; }

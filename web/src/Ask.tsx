@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useAction } from "./action.ts"
-import { answerInternet, answerPackages, carryOn, discard, listKeys, write } from "./api.ts"
+import { answerInternet, answerPackages, carryOn, discard, listKeys, write, type Changes } from "./api.ts"
 import { SaveKey } from "./Keys.tsx"
+import { Tests, useApprove } from "./Review.tsx"
 import type { Internet, Packages, Task } from "./types.ts"
 
-type Props = { task: Task; connected: boolean; draft: string; setDraft: (text: string) => void }
+type Props = {
+  task: Task; connected: boolean; draft: string; setDraft: (text: string) => void
+  changes: Changes | null; done: (notice: string) => void
+}
 
 /** Everything the user can answer. The API's `can` decides which buttons exist. */
-export function Ask({ task, connected, draft, setDraft }: Props) {
+export function Ask({ task, connected, draft, setDraft, changes, done }: Props) {
   const { ask } = task
   const { busy, refusal, run } = useAction()
   const off = busy || !connected
+  const approveIt = useApprove(task, changes, done)
   const act = (action: () => Promise<unknown>) => void run(async () => { await action(); setDraft("") })
   const box = (label: string, optional = false) => (
     <label>{label}<textarea rows={3} maxLength={4000} required={!optional} value={draft}
@@ -40,10 +45,12 @@ export function Ask({ task, connected, draft, setDraft }: Props) {
     body = <>
       <h2>{failed ? "The task failed" : "The Coder paused"}</h2>
       <p className="words">{failed ? task.reason : ask?.reason}</p>
+      {!failed && <Tests task={task} />}
       {box("Tell the Coder what to do next, or let it continue", true)}
       <div className="row">
         {send("Send")}
         {task.can.includes("continue") && <button disabled={off} onClick={() => act(() => carryOn(task.id))}>Continue</button>}
+        {task.can.includes("approve") && <button disabled={off || !changes} onClick={() => act(approveIt)}>Approve the work so far</button>}
         {last}
       </div>
     </>

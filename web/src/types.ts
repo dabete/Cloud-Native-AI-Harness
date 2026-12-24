@@ -12,7 +12,7 @@ export type Step = { number: number; kind: string; content: Content }
 
 export type ListedTask = { id: number; prompt: string; state: string }
 
-export type TestRun = { status: "passed" | "failed" | "not tested"; reason: string | null; passed: number; failing: string[]; output: string }
+export type TestRun = { status: "passed" | "failed" | "not tested"; reason: string; passed: number; failing: string[]; output: string }
 
 export type Question = { kind: "question"; question: string; call_id: string }
 export type Packages = { kind: "packages"; reason: string; added: string[]; removed: string[]; digest: string; call_id: string }

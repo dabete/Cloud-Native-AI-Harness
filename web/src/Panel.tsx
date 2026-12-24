@@ -1,20 +1,29 @@
 import { useState } from "react"
 import { Ask } from "./Ask.tsx"
+import { Changes, useChanges } from "./Changes.tsx"
 import { firstTab, hasDot, openTab } from "./panel.ts"
+import { Decide, Review } from "./Review.tsx"
 import type { Task } from "./types.ts"
 
 type Props = {
   task: Task; steps: number; connected: boolean
   drafts: Record<string, string>; setDraft: (name: string, text: string) => void
+  wide: boolean; setWide: (wide: boolean) => void
 }
 
-export function Panel({ task, steps, connected, drafts, setDraft }: Props) {
+export function Panel({ task, steps, connected, drafts, setDraft, wide, setWide }: Props) {
   const [reading, setReading] = useState(false)
+  const [notice, setNotice] = useState("")  // what approving did
+  const loaded = useChanges(task, connected)
   const first = firstTab(task)
   const open = openTab(task, reading)
-  // names one question, so what was typed for it is never sent as the answer to another
   const ask = task.ask
+  // names one question, so what was typed for it is never sent as the answer to another
   const question = `${task.id} ${first} ${!ask || ask.kind === "paused" ? steps : ask.kind === "internet" ? ask.id : ask.call_id}`
+  const shared = {
+    task, connected, changes: loaded.changes, done: setNotice,
+    draft: drafts[question] ?? "", setDraft: (text: string) => setDraft(question, text),
+  }
   return (
     <>
       <div className="tabs" role="tablist">
@@ -22,12 +31,15 @@ export function Panel({ task, steps, connected, drafts, setDraft }: Props) {
                           onClick={() => setReading(false)}>{first}</button>}
         <button role="tab" aria-selected={open === "changes"} onClick={() => setReading(true)}>
           {first === "Review" ? "Changes" : "Changes so far"}</button>
+        <button className="wider" onClick={() => setWide(!wide)}>{wide ? "Narrower" : "Wider"}</button>
       </div>
-      <div className="scroll" role="tabpanel">
-        {open === "first" && first !== "Review" &&
-          <Ask key={question} task={task} connected={connected} draft={drafts[question] ?? ""}
-               setDraft={text => setDraft(question, text)} />}
+      <div className="scroll" role="tabpanel" key={open} onScroll={open === "changes" ? () => setReading(true) : undefined}>
+        {!first && notice && <p className="notice" role="status">{notice}</p>}
+        {open === "changes" ? <Changes {...loaded} />
+          : first === "Review" ? <Review task={task} changes={loaded.changes} />
+          : <Ask key={question} {...shared} />}
       </div>
+      {first === "Review" && <Decide key={question} {...shared} />}
     </>
   )
 }

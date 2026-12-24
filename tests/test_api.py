@@ -217,7 +217,11 @@ def test_task_changes_come_from_save_points(api, client, monkeypatch):
     monkeypatch.setattr(api, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "base": "user"})
     monkeypatch.setattr(api, "last_save_point", lambda task_id: "work")
     monkeypatch.setattr(api, "changes_between", lambda copies, copy_id, old, new: f"{copy_id} {old}..{new}")
-    assert client.get("/coder-tasks/7/changes").text == "ab12cd34 user..work"
+    changes = client.get("/coder-tasks/7/changes")
+    assert (changes.text, changes.headers["x-save-point"]) == ("ab12cd34 user..work", "work")
+    monkeypatch.setattr(api, "last_save_point", lambda task_id: None)  # nothing was saved yet
+    changes = client.get("/coder-tasks/7/changes")
+    assert (changes.text, changes.headers["x-save-point"]) == ("ab12cd34 user..user", "")
 
 
 SECRET = "sk-secret-value"

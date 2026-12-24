@@ -23,12 +23,13 @@ export function App() {
   const place = usePlace()
   const taskId = /^\d+$/.test(place) ? Number(place) : null
   const live = useLive(taskId)
+  const [wide, setWide] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})  // kept here, so opening another task loses nothing
   return (
     <div className="room">
       {!live.connected && <p className="strip" role="status">Not connected. Trying again...</p>}
       <TaskList tasks={live.tasks} open={taskId} />
-      <div className="book">
+      <div className={wide ? "book wide" : "book"}>
         <main className="page">
           {place === "new" ? <NewTask connected={live.connected} />
             : place === "keys" ? <Keys />
@@ -41,7 +42,7 @@ export function App() {
         </main>
         <section className="page" aria-label="Details">
           {live.task && <Panel key={live.task.id} task={live.task} steps={live.steps.length} connected={live.connected}
-                               drafts={drafts} setDraft={(name, text) => setDrafts(all => ({ ...all, [name]: text }))} />}
+                               wide={wide} setWide={setWide} drafts={drafts} setDraft={(name, text) => setDrafts(all => ({ ...all, [name]: text }))} />}
         </section>
       </div>
     </div>

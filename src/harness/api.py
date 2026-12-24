@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse
@@ -184,13 +184,15 @@ def list_tasks():
 
 
 @app.get("/coder-tasks/{task_id}/changes", response_class=PlainTextResponse)
-def task_changes(task_id: int):
-    """What the Coder changed, as of its last save point."""
+def task_changes(task_id: int, response: Response):
+    """What the Coder changed, as of its last save point. The X-Save-Point header names it, for approving."""
     coder_task = get_coder_task(task_id)
     if coder_task is None:
         raise HTTPException(status_code=404, detail="Coder task not found")
     start = coder_task["base"] or base(COPIES, coder_task["copy_id"])
-    return changes_between(COPIES, coder_task["copy_id"], start, last_save_point(task_id) or start)
+    save_point = last_save_point(task_id)
+    response.headers["X-Save-Point"] = save_point or ""
+    return changes_between(COPIES, coder_task["copy_id"], start, save_point or start)
 
 
 @app.post("/coder-tasks/{task_id}/write")

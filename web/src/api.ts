@@ -62,3 +62,15 @@ export async function listKeys(): Promise<Record<string, string[]>> {
 export const saveKey = (name: string, value: string, websites: string) =>
   request("PUT", `/keys/${encodeURIComponent(name)}`, { value, websites: websites.split(/[\s,]+/).filter(Boolean) })
 export const removeKey = (name: string) => request("DELETE", `/keys/${encodeURIComponent(name)}`)
+
+export type Changes = { diff: string; savePoint: string | null }
+
+/** The changes, with the save point they belong to: approving has to name it. */
+export async function getChanges(id: number): Promise<Changes> {
+  const answer = await request("GET", `/coder-tasks/${id}/changes`)
+  return { diff: await answer.text(), savePoint: answer.headers.get("X-Save-Point") || null }
+}
+
+export async function approve(id: number, savePoint: string | null): Promise<{ changed?: string[]; clash?: string[]; note?: string | null }> {
+  return (await act(id, "approve", { save_point: savePoint })).json()
+}
