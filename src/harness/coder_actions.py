@@ -140,12 +140,15 @@ def carry_on(task_id: int) -> None:
         _carry_on(task, new_budget=True)
 
 
-def answer_packages(task_id: int, allow: bool, reason: str = "") -> None:
+def answer_packages(task_id: int, allow: bool, reason: str = "", digest: str = "") -> None:
+    """To allow, `digest` must be that of the list the user saw."""
     if reason:
         _check_length(reason)
     with db.locked_task(task_id) as task:
         _require(task, "allow" if allow else "refuse")
         if allow:
+            if digest != task.ask["digest"]:
+                raise NotNow("The package list changed since you looked at it. Read it again, then allow it.")
             try:
                 now = package_list(COPIES / task.copy_id)["digest"]
             except SandboxError:
@@ -199,10 +202,13 @@ def _refuse(task, reason: str) -> None:
     _carry_on(task, new_budget=False)
 
 
-def approve_task(task_id: int) -> dict:
-    """Bring the last saved work back to the real project. A clash goes back to the Coder instead."""
+def approve_task(task_id: int, save_point: str | None) -> dict:
+    """Bring the last saved work back to the real project. A clash goes back to the Coder instead.
+    `save_point` names the work the user saw, None when nothing was saved, so nothing unseen is approved."""
     with db.locked_task(task_id) as task:
         _require(task, "approve_task")
+        if save_point != task.save_point:
+            raise NotNow("The work changed since you looked at it. Look again, then approve.")
         start = task.base or project_copy.base(COPIES, task.copy_id)
         try:
             changed = project_copy.approve(PROJECT, COPIES, task.copy_id, SOURCE, base=task.base,

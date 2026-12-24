@@ -2,10 +2,10 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import coder_actions, sandbox_client
@@ -120,11 +120,38 @@ ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve", "allow_intern
 ORDER = ["needs you", "ready to review", "failed", "working", "approved", "discarded"]
 
 
+# What the user writes is sent in the body: web addresses end up in the server's log.
+class NewTask(BaseModel):
+    prompt: str = Field(min_length=1, max_length=coder_actions.LONGEST)
+
+
+class Message(BaseModel):
+    text: str = Field(min_length=1, max_length=coder_actions.LONGEST)
+
+
+class PackagesAnswer(BaseModel):
+    allow: bool
+    reason: str = ""
+    digest: str = ""
+
+
+class InternetAnswer(BaseModel):
+    allow: bool
+    reason: str = ""
+    again: bool = False
+    ask_id: str = ""
+    key_name: str = ""
+
+
+class Approval(BaseModel):
+    save_point: str | None
+
+
 @app.post("/coder-tasks")
-def start_coder_task(prompt: str = Query(min_length=1, max_length=coder_actions.LONGEST)):
+def start_coder_task(task: NewTask):
     """Give the Coder a task. It works in a new copy of the project."""
     copy_id = make_copy(PROJECT, COPIES, SOURCE)
-    return {"id": add_coder_task(prompt, copy_id), "copy_id": copy_id}
+    return {"id": add_coder_task(task.prompt, copy_id), "copy_id": copy_id}
 
 
 @app.get("/coder-tasks")
@@ -148,9 +175,9 @@ def task_changes(task_id: int):
 
 
 @app.post("/coder-tasks/{task_id}/write")
-def write_to_coder(task_id: int, text: str = Query(min_length=1, max_length=coder_actions.LONGEST)):
+def write_to_coder(task_id: int, message: Message):
     """Answer its question, give new directions, or ask for changes."""
-    coder_actions.write(task_id, text)
+    coder_actions.write(task_id, message.text)
 
 
 @app.post("/coder-tasks/{task_id}/stop")
@@ -166,24 +193,23 @@ def continue_coder(task_id: int):
 
 
 @app.post("/coder-tasks/{task_id}/packages")
-def answer_packages(task_id: int, allow: bool, reason: str = ""):
-    """Allow or refuse the packages the Coder asked for."""
-    coder_actions.answer_packages(task_id, allow, reason)
+def answer_packages(task_id: int, answer: PackagesAnswer):
+    """Allow or refuse the packages the Coder asked for. To allow them, give the `digest` shown in `ask`."""
+    coder_actions.answer_packages(task_id, answer.allow, answer.reason, answer.digest)
 
 
 @app.post("/coder-tasks/{task_id}/internet")
-def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False, ask_id: str = "",
-                    key_name: str = ""):
+def answer_internet(task_id: int, answer: InternetAnswer):
     """Allow or refuse the internet for the one command the Coder asked for. To allow it, give the `id` shown in `ask`.
     A command that was cut off also needs `again`. One that uses a key needs that key's name as
-    `key_name`: never paste the key itself here, because web addresses are written to a log."""
-    coder_actions.answer_internet(task_id, allow, reason, again, ask_id, key_name)
+    `key_name`, never the key itself."""
+    coder_actions.answer_internet(task_id, answer.allow, answer.reason, answer.again, answer.ask_id, answer.key_name)
 
 
 @app.post("/coder-tasks/{task_id}/approve")
-def approve_task(task_id: int):
-    """Bring the Coder's saved work back to your project."""
-    return coder_actions.approve_task(task_id)
+def approve_task(task_id: int, approval: Approval):
+    """Bring the Coder's saved work back to your project. Give the task's `save_point`, which names the work you saw."""
+    return coder_actions.approve_task(task_id, approval.save_point)
 
 
 @app.post("/coder-tasks/{task_id}/discard")
@@ -192,32 +218,38 @@ def discard_task(task_id: int):
     coder_actions.discard(task_id)
 
 
+def task_view(task_id: int, task: dict, save_point: str | None, answer: str | None) -> dict:
+    """A task as the user sees it. `answer` is the last thing the Coder said without using a tool."""
+    status = task["status"]
+    return {
+        "id": task_id,
+        "prompt": task["prompt"],
+        "copy_id": task["copy_id"],
+        "status": status,
+        "state": coder_actions.state(status),
+        "ask": task["ask"],
+        "can": [ACTION_NAMES.get(name, name) for name in coder_actions.allowed(status, task["ask"])],
+        "stopping": task["stop"],
+        "outcome": task["outcome"],
+        "reason": task["reason"],
+        "summary": answer if status in ("done", "failed") else None,
+        "tests": {"before": task["before"], "after": task["after"],
+                  "now_passing": now_passing(task["before"], task["after"])},
+        "save_point": save_point,
+    }
+
+
 @app.get("/coder-tasks/{task_id}")
 def check_coder_task(task_id: int):
     """What the Coder did, how it ended, and the real test results."""
     coder_task = get_coder_task(task_id)
     if coder_task is None:
         raise HTTPException(status_code=404, detail="Coder task not found")
-    status = coder_task["status"]
     steps = build_steps_from_task(task_id)
     answers = [step["content"] for step in steps if step["role"] == "assistant" and step.get("content")
                and not step.get("tool_calls")]
-    return {
-        "id": task_id,
-        "prompt": coder_task["prompt"],
-        "copy_id": coder_task["copy_id"],
-        "status": status,
-        "state": coder_actions.state(status),
-        "ask": coder_task["ask"],
-        "can": [ACTION_NAMES.get(name, name) for name in coder_actions.allowed(status, coder_task["ask"])],
-        "outcome": coder_task["outcome"],
-
-        "reason": coder_task["reason"],
-        "summary": answers[-1] if answers and status in ("done", "failed") else None,
-        "tests": {"before": coder_task["before"], "after": coder_task["after"],
-                  "now_passing": now_passing(coder_task["before"], coder_task["after"])},
-        "steps": steps,
-    }
+    return {**task_view(task_id, coder_task, last_save_point(task_id), answers[-1] if answers else None),
+            "steps": steps}
 
 
 @app.post("/tasks")

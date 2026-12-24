@@ -89,7 +89,7 @@ def test_coder_task_gets_its_own_copy(api, client, monkeypatch):
     added = []
     monkeypatch.setattr(api, "make_copy", lambda project, copies, source: "ab12cd34")
     monkeypatch.setattr(api, "add_coder_task", lambda prompt, copy_id: added.append((prompt, copy_id)) or 7)
-    response = client.post("/coder-tasks", params={"prompt": "Fix it"})
+    response = client.post("/coder-tasks", json={"prompt": "Fix it"})
     assert response.json() == {"id": 7, "copy_id": "ab12cd34"}
     assert added == [("Fix it", "ab12cd34")]
 
@@ -100,7 +100,7 @@ def test_no_task_without_a_copy(api, client, monkeypatch):
 
     monkeypatch.setattr(api, "make_copy", refuse)
     monkeypatch.setattr(api, "add_coder_task", lambda *args: pytest.fail("a task was added"))
-    assert client.post("/coder-tasks", params={"prompt": "Fix it"}).status_code == 400
+    assert client.post("/coder-tasks", json={"prompt": "Fix it"}).status_code == 400
 
 
 def test_coder_task_shows_its_result(api, client, monkeypatch):
@@ -108,16 +108,17 @@ def test_coder_task_shows_its_result(api, client, monkeypatch):
              {"role": "assistant", "content": "I fixed it."}]
     task = {
         "prompt": "Fix it", "status": "done", "reason": None, "copy_id": "ab12cd34", "before": {"status": "failed", "failing": ["t::a"]}, "after": {"status": "passed", "failing": []},
-        "outcome": "finished",
+        "outcome": "finished", "stop": False,
         "ask": None}
     monkeypatch.setattr(api, "get_coder_task", lambda task_id: task)
+    monkeypatch.setattr(api, "last_save_point", lambda task_id: "work")
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps)
     assert client.get("/coder-tasks/7").json() == {
         "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "state": "ready to review",
         "ask": None, "can": ["write", "approve", "discard"], "outcome": "finished", "reason": None,
         "summary": "I fixed it.", "tests": {"before": {"status": "failed", "failing": ["t::a"]},
                                             "after": {"status": "passed", "failing": []}, "now_passing": ["t::a"]},
-        "steps": steps}
+        "save_point": "work", "stopping": False, "steps": steps}
     # an answer that is still being checked is not a summary yet
     task["status"] = "running"
     assert client.get("/coder-tasks/7").json()["summary"] is None
@@ -130,7 +131,8 @@ def test_task_that_starts_waiting_while_it_is_opened(api, client, monkeypatch):
     """Its status and its question must come from one moment."""
     monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
         "prompt": "Fix it", "status": "running", "reason": None, "copy_id": "ab12cd34", "before": None, "after": None,
-        "outcome": None, "ask": None})
+        "outcome": None, "ask": None, "stop": False})
+    monkeypatch.setattr(api, "last_save_point", lambda task_id: None)
     monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "waiting", None))  # a moment later
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: [])
     task = client.get("/coder-tasks/7").json()
@@ -151,25 +153,36 @@ def test_busy_copy_is_left_alone(api, client, monkeypatch, action, function):
     assert (response.status_code, response.json()) == (409, BUSY)
 
 
-@pytest.mark.parametrize("path, params, call", [
+@pytest.mark.parametrize("path, body, call", [
     ("write", {"text": "Percent"}, ("write", 7, "Percent")),
     ("stop", {}, ("stop", 7)),
     ("continue", {}, ("carry_on", 7)),
-    ("packages", {"allow": "true"}, ("answer_packages", 7, True, "")),
-    ("packages", {"allow": "false", "reason": "big"}, ("answer_packages", 7, False, "big")),
-    ("internet", {"allow": "true", "ask_id": "ab"}, ("answer_internet", 7, True, "", False, "ab", "")),
-    ("internet", {"allow": "true", "ask_id": "ab", "key_name": "A_KEY"},
+    ("packages", {"allow": True, "digest": "ab"}, ("answer_packages", 7, True, "", "ab")),
+    ("packages", {"allow": False, "reason": "big"}, ("answer_packages", 7, False, "big", "")),
+    ("internet", {"allow": True, "ask_id": "ab"}, ("answer_internet", 7, True, "", False, "ab", "")),
+    ("internet", {"allow": True, "ask_id": "ab", "key_name": "A_KEY"},
      ("answer_internet", 7, True, "", False, "ab", "A_KEY")),
-    ("internet", {"allow": "true", "again": "true", "ask_id": "ab"}, ("answer_internet", 7, True, "", True, "ab", "")),
-    ("internet", {"allow": "false", "reason": "no"}, ("answer_internet", 7, False, "no", False, "", "")),
-    ("approve", {}, ("approve_task", 7)),
+    ("internet", {"allow": True, "again": True, "ask_id": "ab"}, ("answer_internet", 7, True, "", True, "ab", "")),
+    ("internet", {"allow": False, "reason": "no"}, ("answer_internet", 7, False, "no", False, "", "")),
+    ("approve", {"save_point": "work"}, ("approve_task", 7, "work")),
+    ("approve", {"save_point": None}, ("approve_task", 7, None)),
     ("discard", {}, ("discard", 7)),
 ])
-def test_actions_reach_the_task(api, client, monkeypatch, path, params, call):
+def test_actions_reach_the_task(api, client, monkeypatch, path, body, call):
     called = []
     monkeypatch.setattr(api.coder_actions, call[0], lambda *args: called.append((call[0], *args)) or {"ok": 1})
-    assert client.post(f"/coder-tasks/7/{path}", params=params).status_code == 200
+    assert client.post(f"/coder-tasks/7/{path}", json=body).status_code == 200
     assert called == [call]
+
+
+def test_words_in_the_address_are_not_accepted(client):
+    """Addresses are written to the server's log."""
+    assert client.post("/coder-tasks", params={"prompt": "Fix it"}).status_code == 422
+    assert client.post("/coder-tasks/7/write", params={"text": "x"}).status_code == 422
+
+
+def test_approve_must_name_the_work(client):
+    assert client.post("/coder-tasks/7/approve", json={}).status_code == 422
 
 
 def test_refused_actions_say_why(api, client, monkeypatch):
@@ -188,7 +201,7 @@ def test_refused_actions_say_why(api, client, monkeypatch):
 
 @pytest.mark.parametrize("prompt", ["", "x" * 4001])
 def test_task_length(api, client, prompt):
-    assert client.post("/coder-tasks", params={"prompt": prompt}).status_code == 422
+    assert client.post("/coder-tasks", json={"prompt": prompt}).status_code == 422
 
 
 def test_task_list_puts_what_needs_you_first(api, client, monkeypatch):
