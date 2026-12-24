@@ -4,7 +4,7 @@ Usage (from the project folder, with Docker running):
     uv run python bench/score.py                      # all jobs
     uv run python bench/score.py fix-bug ask-first    # only these
 
-It uses the AI in .env, and its quota: about 60 to 95 requests for all jobs. It starts its own stack with an empty
+It uses the AI in .env, and its quota: about 50 requests for all jobs. It starts its own stack with an empty
 database, works in a throwaway folder and removes both, so your project and tasks are never touched. The Coder's
 conversation and changes are kept in logs/score/.
 """

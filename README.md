@@ -213,7 +213,22 @@ would keep helping.
 
 Five small jobs in a made-up shop, each checked by tests the Coder never sees: fix a bug, add a feature across files,
 ask when something only the user knows is missing, leave an unrelated failing test alone, and write tests that notice
-broken code. Rerun them after a change, or with another AI. No score has been recorded yet.
+broken code. Rerun them after a change, or with another AI.
+
+First score, on 2026-12-24 with `openai/gpt-oss-20b` on Groq's free tier, one run of each job: **5 of 5 passed**.
+
+| Job | Result | Requests | Tokens |
+|---|---|---|---|
+| `fix-bug` | Pass | 9 | 15,682 |
+| `add-coupons` | Pass | 11 | 23,888 |
+| `ask-first` | Pass | 13 | 24,225 |
+| `leave-alone` | Pass | 11 | 26,057 |
+| `write-tests` | Pass | 5 | 7,180 |
+| **Total** | **5 / 5** | **49** | **97,032** |
+
+The checks measure whether the work is right, not whether it is tidy. Reading the changes showed two weaknesses: the
+Coder added no tests for the four jobs that changed the shop's code, and in `ask-first` it left three lines that never
+run.
 
 ```
 uv run python bench/score.py                      # all jobs
@@ -224,8 +239,8 @@ uv run python bench/score.py fix-bug ask-first    # only these
   changes in `logs/score/`.
 - "Not run" means something other than the Coder stopped the job, such as a refused key or a used-up AI limit. Run
   that job again.
-- It uses the AI in `.env`, not the one saved on the page, and that AI's quota: roughly 60 to 95 requests for all
-  jobs. On a free plan, spread the jobs over two days.
+- It uses the AI in `.env`, not the one saved on the page, and that AI's quota: about 50 requests for all jobs in the
+  first score. On a free plan with a daily limit, you can spread the jobs over two days.
 - It starts its own stack on port 8020 with a throwaway project and removes both afterwards. Your project and tasks
   are not touched.
 - Each job runs once, and an AI does not do the same thing every time, so small differences between two scores mean
