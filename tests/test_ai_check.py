@@ -49,7 +49,6 @@ def test_works():
     ([refuses(400), says(content="hello")], NO_TOOLS),
     ([refuses(404), says(content="hello")], NO_TOOLS),
     ([refuses(401)], "The key was refused."),
-    ([refuses(403)], "The key was refused."),
     ([refuses(404), refuses(404)], NO_MODEL),
     ([refuses(429)], "The AI's usage limit is reached, so it could not be tested. Try again later."),
     ([refuses(400), refuses(429)], "The AI's usage limit is reached, so it could not be tested. Try again later."),
@@ -74,4 +73,6 @@ def test_other_errors_are_shown_without_the_key():
     done = result(refuses(400), refuses(400, f"broken {KEY} " + "x" * 2000))
     assert done["works"] is False and done["text"].startswith("The AI refused: ")
     assert "[AI key hidden]" in done["text"] and KEY not in done["text"] and len(done["text"]) <= 500
+    # not always the key: also a model or a country the account may not use
+    assert "model not allowed" in result(refuses(403, "model not allowed"))["text"]
     assert result(refuses(500, "overloaded"))["text"].startswith("The AI refused: ")

@@ -94,6 +94,8 @@ def test_saved_key_stays_only_with_its_address():
     {"address": "a.example/v1"}, {"address": "ftp://a.example"}, {"address": "https://me:pw@a.example/v1"},
     {"address": "https://a.example/v1?key=x"}, {"address": "https://a.example/#x"}, {"address": "https://"},
     {"address": "https://[a.example/v1"}, {"address": "https://a.example:port/v1"}, {"address": "https://a b.example"},
+    {"address": "http://192.168.1.300:11434/v1"}, {"address": "https://<your-resource>.example.com/v1"},
+    {"address": "http://a|b/v1"}, {"address": "http://a%b/v1"}, {"address": "http://[::1/v1"},
     {"key": "two words"}, {"key": "schlüssel"}, {"key": "x" * 4001}, {"key": "typed-secret", "no_key": True},
     {"model": " "}, {"model": "m" * 201}, {"message_tokens": 3999}, {"message_tokens": 1_000_001}])
 def test_bad_settings_are_refused_without_repeating_them(change):
@@ -102,6 +104,12 @@ def test_bad_settings_are_refused_without_repeating_them(change):
     with pytest.raises(SettingsError) as refused:
         choose(dict(EMPTY), **typed)
     assert "typed-secret" not in str(refused.value) and "pw" not in str(refused.value)
+
+
+@pytest.mark.parametrize("address", ["http://192.168.1.30:11434/v1", "http://[::1]:11434/v1", "http://fake_ai:9000/v1",
+                                     "https://my-resource.example.com/openai/v1"])
+def test_usual_addresses_are_accepted(address):
+    assert choose(dict(EMPTY), address, "", True, "m", 6000).address == address
 
 
 def test_view_never_holds_the_key():

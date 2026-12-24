@@ -1,10 +1,12 @@
+import hashlib
 import math
+import re
 import time
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
 
-from openai import APIError, BadRequestError, OpenAI, RateLimitError
+from openai import APIError, BadRequestError, OpenAI, RateLimitError, UnprocessableEntityError
 
 from .ai_settings import AISettings
 from .keys import SHORTEST, hide
@@ -59,18 +61,45 @@ def create_with_retry(client, **kwargs):
     raise RuntimeError(f"Model call still failing after {MAX_TRIES} tries")
 
 
+def _short_id(call_id: str) -> str:
+    """9 letters/digits: the strictest ID format in common services. The same ID always gives the same one."""
+    return call_id if re.fullmatch("[a-zA-Z0-9]{9}", call_id) else hashlib.sha256(call_id.encode()).hexdigest()[:9]
+
+
+def _common_fields(message: dict) -> dict:
+    """The message with only what every AI understands. Another AI may have written it, with fields of its own."""
+    common = {name: message[name] for name in ("role", "content", "name") if name in message}
+    if message.get("tool_calls"):
+        common["tool_calls"] = [{"id": _short_id(call["id"]), "type": "function", "function": {
+            name: call["function"][name] for name in ("name", "arguments")}} for call in message["tool_calls"]]
+    if "tool_call_id" in message:
+        common["tool_call_id"] = _short_id(message["tool_call_id"])
+    return common
+
+
 class OpenAICompatibleClient:
     def __init__(self, settings: AISettings):
         self._client = OpenAI(base_url=settings.address, api_key=settings.key or "not-needed")
         self._model = settings.model
         self._key = settings.key
+        self._only_common_fields = False
+
+    def _create(self, messages: list[dict], kwargs: dict):
+        common = [_common_fields(message) for message in messages]
+        if not self._only_common_fields:
+            try:  # as they are first: some AIs need their own fields back
+                return create_with_retry(self._client, model=self._model, messages=messages, **kwargs)
+            except (BadRequestError, UnprocessableEntityError):
+                if common == messages:
+                    raise
+        response = create_with_retry(self._client, model=self._model, messages=common, **kwargs)
+        self._only_common_fields = True
+        return response
 
     def ask(self, messages: list[dict], tools: list[dict]) -> Reply:
         kwargs = {"tools": tools} if tools else {}
         try:
-            response = create_with_retry(
-                self._client, model=self._model, messages=messages, **kwargs
-            )
+            response = self._create(messages, kwargs)
         except APIError as error:
             raise AIError(without_key(str(error), self._key)) from None
         choice = response.choices[0]

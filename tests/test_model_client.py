@@ -1,8 +1,9 @@
+import re
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import BadRequestError, OpenAI, RateLimitError, UnprocessableEntityError
 from openai.types.chat import ChatCompletionMessage
 
 from harness.ai_settings import AISettings
@@ -93,6 +94,29 @@ def test_errors_do_not_hold_the_key():
         client.ask([], [])
     assert str(failed.value) == "Incorrect API key: [AI key hidden]"
     assert failed.value.__cause__ is None and failed.value.__suppress_context__
+
+
+def other_ais_messages():
+    return [{"role": "user", "content": "hi"},
+            {"role": "assistant", "reasoning_content": "hm", "tool_calls": [
+                {"id": "call_0123456789", "index": 0, **{k: v for k, v in add_call("").items() if k != "id"}}]},
+            {"role": "tool", "tool_call_id": "call_0123456789", "name": "add", "content": "3"}]
+
+
+@pytest.mark.parametrize("status, kind", [(400, BadRequestError), (422, UnprocessableEntityError)])
+def test_another_ais_private_fields_are_left_out_when_refused(status, kind):
+    client = make_client(api_error(kind, status, "unknown field"), completion({"content": "ok"}), completion({"content": "ok"}))
+    sent, messages = [], other_ais_messages()
+    create = client._client.chat.completions.create
+    client._client.chat.completions.create = lambda **kwargs: sent.append(kwargs["messages"]) or create(**kwargs)
+    assert client.ask(messages, []).message["content"] == "ok"
+    client.ask(messages, [])
+    assert messages == other_ais_messages() == sent[0]  # first as they are: some AIs need their own fields back
+    assert len(sent) == 3 and sent[1] == sent[2]  # and once refused, not tried again
+    [_, reply, result] = sent[1]
+    [call] = reply["tool_calls"]
+    assert set(reply) == {"role", "tool_calls"} and set(call) == {"id", "type", "function"}
+    assert call["id"] == result["tool_call_id"] and re.fullmatch("[a-zA-Z0-9]{9}", call["id"])
 
 
 def test_without_key():

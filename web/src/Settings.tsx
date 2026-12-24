@@ -32,6 +32,7 @@ function AIForm({ saved, setSaved }: { saved: AISettings; setSaved: (saved: AISe
   const change = (part: Partial<Form>) => setForm(form => ({ ...form, ...part }))
   function save(event: FormEvent) {
     event.preventDefault()
+    setResult(null)
     void run(async () => {
       const now = await saveAISettings(form)
       const next = toForm(now)  // the page keeps no key
@@ -42,6 +43,7 @@ function AIForm({ saved, setSaved }: { saved: AISettings; setSaved: (saved: AISe
   }
   function test(button: HTMLButtonElement) {
     if (!button.form?.reportValidity()) return
+    setResult(null)
     setTesting(true)
     void run(async () => {
       setResult({ form, text: (await testAISettings(form)).text })

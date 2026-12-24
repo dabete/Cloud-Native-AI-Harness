@@ -53,7 +53,7 @@ def _result(text: str, works: bool = False) -> dict:
 
 
 def _explain(error: Exception, settings: AISettings) -> str:
-    if isinstance(error, (AuthenticationError, PermissionDeniedError)):
+    if isinstance(error, AuthenticationError):
         return "The key was refused."
     if isinstance(error, RateLimitError):
         return "The AI's usage limit is reached, so it could not be tested. Try again later."

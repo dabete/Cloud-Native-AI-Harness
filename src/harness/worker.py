@@ -28,7 +28,7 @@ def next_task() -> tuple[tuple, AISettings] | None:
     return task and (task, saved(read_ai_settings()))
 
 
-def run_claimed(task, client, budget, logger, durable, message_tokens):
+def run_claimed(task, settings: AISettings, budget, logger, durable):
     (task_id, prompt, pickup) = task
     print(f"Running task {task_id}")
 
@@ -39,6 +39,7 @@ def run_claimed(task, client, budget, logger, durable, message_tokens):
 
     is_coder = False
     try:
+        client = OpenAICompatibleClient(settings)
         coder_task = get_coder_task(task_id)
         is_coder = coder_task is not None
         # every user action starts the count again, so only crashes in a row count
@@ -46,7 +47,7 @@ def run_claimed(task, client, budget, logger, durable, message_tokens):
 
             raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
         if is_coder:
-            run_coder_task(task_id, prompt, pickup, client, logger, message_tokens)
+            run_coder_task(task_id, prompt, pickup, client, logger, settings.message_tokens)
             return
         # a new task has no saved steps, so this is a fresh start; a reaped task carries on
         if not durable:
@@ -111,7 +112,7 @@ def main():
             continue
 
         task, settings = taken
-        run_claimed(task, OpenAICompatibleClient(settings), budget, logger, durable, settings.message_tokens)
+        run_claimed(task, settings, budget, logger, durable)
 
 
 if __name__ == "__main__":

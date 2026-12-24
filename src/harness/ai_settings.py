@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+import httpx
+
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_MODEL = "openai/gpt-oss-20b"
 DEFAULT_MESSAGE_TOKENS = 6_000  # Groq's free tier refuses more than 8000
@@ -88,8 +90,10 @@ def _check_address(address: str) -> None:
     try:
         parts = urlsplit(address)
         parts.port  # raises when it is not a number
-        good = parts.scheme in ("http", "https") and parts.hostname
-    except ValueError:
+        httpx.URL(address)  # raises for some that Python accepts, such as 192.168.1.300
+        good = parts.scheme in ("http", "https") and re.fullmatch(r"[a-z0-9._-]+|[0-9a-f:.]*:[0-9a-f:.]*",
+                                                                  parts.hostname or "")
+    except (ValueError, httpx.InvalidURL):
         good = False
     if not good or not re.fullmatch(r"[!-~]{1,2000}", address) or re.search(r"[@?#]", address):
         raise SettingsError("The address must look like https://api.example.com/v1, without a user name, "

@@ -14,8 +14,16 @@ export function keyHint(form: Form, saved: AISettings): string {
   return saved.has_key ? "A key is saved. Leave empty to keep it." : ""
 }
 
+function host(address: string): string {
+  try {
+    return new URL(address).host
+  } catch {
+    return address
+  }
+}
+
 export function inUse(saved: AISettings): string {
   if (!saved.address) return "No AI is set up yet."
   const tested = saved.tested ? `${saved.tested.text} Tested ${new Date(saved.tested.at).toLocaleString()}.` : "Not tested."
-  return `In use now: ${saved.model} at ${new URL(saved.address).host}. ${tested}`
+  return `In use now: ${saved.model} at ${host(saved.address)}. ${tested}`
 }

@@ -31,6 +31,8 @@ test("the hint says when the saved key stays and when it must be typed again", (
 test("the line about what is in use never claims more than was tested", () => {
   assert.equal(inUse(none), "No AI is set up yet.")
   assert.equal(inUse(saved), "In use now: m at a.example. Not tested.")
+  // an address the browser cannot read must not take the page down
+  assert.equal(inUse({ ...saved, address: "http://xn--/v1" }), "In use now: m at http://xn--/v1. Not tested.")
   const at = "2026-12-24T13:05:00+00:00"
   const tested = { works: true, text: "Works: it answers and can use tools.", at }
   assert.equal(inUse({ ...saved, tested }),

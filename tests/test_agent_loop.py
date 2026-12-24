@@ -1,11 +1,14 @@
 """Agent loop tests against a fake model: free, offline and deterministic."""
 
 import json
+from contextlib import contextmanager
 
 import pytest
 
 import harness.conversation as conversation
 import harness.worker as worker
+
+from harness.ai_settings import AISettings
 
 from harness.budget_enforcement import Budget
 from harness.config import Config
@@ -293,7 +296,7 @@ def statuses(monkeypatch):
 
 
 def run_claimed(pickup):
-    worker.run_claimed((1, "x", pickup), client=None, budget=None, logger=None, durable=True, message_tokens=6000)
+    worker.run_claimed((1, "x", pickup), AISettings("http://a/v1", "", "m", 7000), budget=None, logger=None, durable=True)
 
 
 def test_no_task_is_taken_without_an_ai(monkeypatch):
@@ -325,13 +328,45 @@ def test_coder_tasks_go_to_the_coder(statuses, monkeypatch):
     monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "crashes_from": 0})
     monkeypatch.setattr(worker, "run_coder_task", lambda *args: ran.append(args))
     run_claimed(pickup=1)
-    assert ran == [(1, "x", 1, None, None, 6000)] and statuses == []
+    [(task_id, prompt, pickup, client, logger, message_tokens)] = ran
+    assert (task_id, prompt, pickup, message_tokens) == (1, "x", 1, 7000) and statuses == []
 
 
 def test_failed_task_keeps_the_reason(statuses, monkeypatch):
     monkeypatch.setattr(worker, "run_task", lambda *args, **options: 1 / 0)
     run_claimed(pickup=2)
     assert statuses == [("failed", 2, "division by zero")]
+
+
+def test_unusable_settings_fail_the_task_and_not_the_worker(statuses, monkeypatch):
+    def unusable(settings):
+        raise ValueError("bad address")
+
+    monkeypatch.setattr(worker, "OpenAICompatibleClient", unusable)
+    run_claimed(pickup=1)
+    assert statuses == [("failed", 1, "bad address")]
+
+
+def test_a_worker_brings_in_env_before_it_looks_for_tasks(monkeypatch):
+    class Started(Exception):
+        pass
+
+    def reap_tasks():
+        raise Started
+
+    @contextmanager
+    def locked():
+        yield row
+
+    row = dict.fromkeys(("address", "key", "model", "message_tokens", "env_hash", "env_problem", "tested"))
+    monkeypatch.setattr(worker, "create_tables", lambda: None)
+    monkeypatch.setattr(worker, "Logger", lambda path: None)
+    monkeypatch.setattr(worker, "locked_ai_settings", locked)
+    monkeypatch.setattr(worker, "reap_tasks", reap_tasks)
+    monkeypatch.setattr(worker.os, "environ", {"AI_BASE_URL": "http://a/v1", "AI_MODEL": "from-env"})
+    with pytest.raises(Started):
+        worker.main()
+    assert row["model"] == "from-env"
 
 
 def test_task_that_keeps_crashing_fails(statuses, monkeypatch):
