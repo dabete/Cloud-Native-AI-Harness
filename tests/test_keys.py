@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 import harness.keys as keys
@@ -72,7 +74,33 @@ def test_bad_websites_are_refused(store, websites):
     refused(store, websites=websites)
 
 
-def test_hide_replaces_every_form():
-    text = "a ab+/cd==12 b ab%2B%2Fcd%3D%3D12 c ab%2B/cd%3D%3D12 d ab+/cd==1"
-    assert keys.hide(text, "A_KEY", "ab+/cd==12") == (
-        "a [A_KEY hidden] b [A_KEY hidden] c [A_KEY hidden] d ab+/cd==1")
+H = "[A_KEY hidden]"
+
+
+@pytest.mark.parametrize("text, hidden", [
+    ("a ab+/cd==12 b", f"a {H} b"),
+    ("ab%2B%2Fcd%3D%3D12 ab%2b/cd%3d%3d12", f"{H} {H}"),  # in a web address, either letter case
+    (r'{"key": "ab+\/cd==12"}', f'{{"key": "{H}"}}'),  # JSON as PHP writes it
+    (r"ab\u002b/cd\u003d\u003d12", H),
+    ("ab+/cd==12ab+/cd==12", H),
+    (r"100%25 of C:\new\cd==12 ab+/cd=", r"100%25 of C:\new\cd==12 ab+/cd="),  # pieces under 8 characters stay
+])
+def test_hide_finds_a_key_however_it_is_written(text, hidden):
+    assert keys.hide(text, "A_KEY", "ab+/cd==12") == hidden
+
+
+@pytest.mark.parametrize("value, text", [(r'ab"cd\ef12', r'"ab\"cd\\ef12"'), ("ab%41cd%2Fef", '"ab%41cd%2Fef"')])
+def test_hide_finds_a_key_that_has_such_signs_itself(value, text):
+    assert keys.hide(text, "A_KEY", value) == f'"{H}"'
+
+
+def test_hide_finds_a_key_shortened_by_pytest():
+    value = "sk-i0VpEBOWfQ2mZr81LxTo63bbH6xnAbnB"
+    assert keys.hide(f"E  assert '{value[:13]}...{value[-13:]}' == 'x'", "A_KEY", value) == (
+        f"E  assert '{H}...{H}' == 'x'")
+
+
+def test_hiding_in_the_longest_output_is_quick():
+    started = time.monotonic()
+    keys.hide("some normal output, 100% \\ fine\n" * 660_000, "A_KEY", "k3y+" * 1000)  # 20 MB: all that Docker keeps
+    assert time.monotonic() - started < 60

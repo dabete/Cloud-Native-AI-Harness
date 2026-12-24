@@ -207,7 +207,8 @@ What it does not cover: the door limits where a command connects, not what it se
 the internet from home counts as public. Two sandboxes with internet at the same moment could reach each other. Nor
 does it cover a flaw in the sandbox service itself, in uv or in Docker. Disk space is not limited.
 
-For keys: a command that disguises a key before printing it, for example backwards, gets it past the hiding, and a
+For keys: a command that disguises a key before printing it, for example backwards, gets it past the hiding, as do
+pieces shorter than 8 characters. A
 command can misuse a key on its own websites. Some websites share servers with others, and the door cannot see inside
 `https://`, so a command built for it might reach another website on the same servers. Keys are stored unencrypted on
 your computer. Use test keys with low limits.

@@ -60,7 +60,7 @@ The cost: it cannot save an API's reply into the project, for example as test da
 
 **Running it.** The worker sends the name, and the sandbox service sets the value as an environment variable with that name for this one container. Setup, tests, ordinary commands and internet commands without a key never get one.
 
-**Hiding it.** In `sandbox.py`, before the output is searched, cut or returned, so that no half of a key survives a cut. It replaces the key as saved and as written in a web address (`%2B` for `+`) with `[WEATHER_KEY hidden]`.
+**Hiding it.** In `sandbox.py`, before the output is searched, cut or returned, so that no half of a key survives a cut. It replaces the key, and any piece of it of 8 characters or more, with `[WEATHER_KEY hidden]`, also when written with the escapes of web addresses and JSON (`%2B`, `\/`).
 
 **The fence for keys.** The door treats all callers alike, and a command could drop any label it was given. So commands with a key get their own network, `keyed`, whose only way out is a second door, `key-door`.
 - It is the same program, started in a mode that opens only listed websites, only for `https://` on port 443. Private addresses are still refused.
@@ -86,6 +86,7 @@ Two keys in one command, keys for one project only, keys for tests the app runs 
 
 **Known limits**
 - A command that disguises the key before printing it, for example backwards or in base64, gets it past the hiding. Use test keys with low limits.
+- Pieces of a key shorter than 8 characters are not hidden. A common piece of 8 or more, such as `api-key-`, is hidden wherever it appears.
 - A command can misuse the key on its allowed websites.
 - Some websites share servers with others. The door checks the website a command asks for but cannot see inside `https://`, so a command built for it might reach another website on the same servers.
 - A key the user writes in a message, or that is already in a project file, is not protected.
@@ -106,3 +107,7 @@ Tried on the real stack on 2026-12-24 with a scripted AI and a made-up key:
 - Two commands with keys, allowed together, ran one after the other. The second waited about 3 seconds after the first ended, because the worker tries again every 5 seconds.
 - A worker killed during such a command led to a new question 27 seconds later, with the key, its website and the warning.
 - The key's value was not in the database, any service's log, any worker's log file, the copies or the installed packages. A known word was found in each, so the search worked.
+
+Found by a review afterwards:
+
+- `pytest` shortens long values in its messages by itself (`'sk-i0VpEBOWf...o63bbH6xnAbnB'`), so hiding only the whole key left most of a short one. Pieces are now hidden too.

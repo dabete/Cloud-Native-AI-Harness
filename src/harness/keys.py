@@ -3,8 +3,8 @@ import json
 import os
 import re
 import threading
+from bisect import bisect_right
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +18,7 @@ RESERVED = frozenset({  # what sandbox.py sets for a command
     "PATH", "VIRTUAL_ENV", "PYTHONPATH", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "UV_PROJECT_ENVIRONMENT",
     "UV_PYTHON_INSTALL_DIR", "UV_LINK_MODE", "UV_NO_SYNC", "UV_OFFLINE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"})
 WEBSITE = re.compile(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?")  # ends in a letter: no IP address
+ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}|\\[!-~]")  # %2F in web addresses, \u002f and \/ in JSON
 
 _changing = threading.Lock()
 
@@ -79,10 +80,45 @@ def find_key(name: str) -> tuple[str, list[str]]:
 
 
 def hide(text: str, name: str, value: str) -> str:
-    """The text without the key, as it is or as written in a web address. A key disguised in another way gets through."""
-    for form in sorted({value, quote(value), quote(value, safe="")}, key=len, reverse=True):
-        text = text.replace(form, f"[{name} hidden]")
-    return text
+    """The text without the key, or any piece of it of 8 characters or more: programs such as pytest shorten long
+    values themselves. It also finds a key written with escapes. A key disguised in another way gets through."""
+    pieces = {value[i:i + SHORTEST] for i in range(len(value) - SHORTEST + 1)}
+
+    def found(where: str) -> list[int]:
+        return [i for i in range(len(where) - SHORTEST + 1) if where[i:i + SHORTEST] in pieces]
+
+    # as it is, which finds a key that itself holds something like %41
+    spans = [(i, i + SHORTEST) for i in found(text)]
+    # with escapes undone; starts[n] is where the part of `plain` that begins at begins[n] begins in the text
+    parts, begins, starts, length, end = [], [], [], 0, 0
+    for escape in ESCAPE.finditer(text):
+        for part, start in ((text[end:escape.start()], end), (_undo(escape[0]), escape.start())):
+            begins.append(length)
+            starts.append(start)
+            parts.append(part)
+            length += len(part)
+        end = escape.end()
+    if parts:
+        plain = "".join([*parts, text[end:]])
+        begins.append(length)
+        starts.append(end)
+
+        def in_text(i: int) -> int:
+            part = bisect_right(begins, i) - 1
+            return starts[part] + i - begins[part]
+
+        spans += [(in_text(i), in_text(i + SHORTEST)) for i in found(plain)]
+
+    result, done, last_end = [], 0, -1
+    for start, stop in sorted(spans):
+        if start > last_end:  # not a continuation of the piece before
+            result += [text[done:start], f"[{name} hidden]"]
+        done = last_end = max(last_end, stop)
+    return "".join([*result, text[done:]])
+
+
+def _undo(escape: str) -> str:
+    return escape[1] if len(escape) == 2 else chr(int(escape[-2:], 16))
 
 
 def explain_mistake(request: Request, error: RequestValidationError) -> JSONResponse:
