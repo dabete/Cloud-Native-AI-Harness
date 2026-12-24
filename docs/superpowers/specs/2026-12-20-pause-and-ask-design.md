@@ -2,7 +2,7 @@
 
 **Status: built and tried on Groq on 2026-12-20, on branch `feat/pause-and-ask`, not yet merged.**
 
-Piece 6 of `docs/superpowers/plans/roadmap.md`, branch `feat/pause-and-ask`. It builds "Waiting, budgets and endings" and the rest of "Approving" from `2026-12-17-agent-library-design.md`.
+Piece 6 of `docs/PLAN.md`, branch `feat/pause-and-ask`. It builds "Waiting, budgets and endings" and the rest of "Approving" from `2026-12-17-agent-library-design.md`.
 
 ## Why
 

@@ -511,7 +511,7 @@ git commit -m "feat: answer, stop, continue, approve and discard Coder tasks"
 ### Task 7: Instructions, README and a trial
 
 **Files:**
-- Modify: `src/harness/coder.py` (`INSTRUCTIONS`), `README.md`, the spec's status, `docs/superpowers/plans/roadmap.md`
+- Modify: `src/harness/coder.py` (`INSTRUCTIONS`), `README.md`, the spec's status, `docs/PLAN.md`
 
 - [ ] **Step 1: Update `INSTRUCTIONS`.** Replace the line "Commands have no internet and you cannot install packages..." with "Commands have no internet." Then add the spec's three lines. Run `uv run pytest -q`. Expected: PASS (`test_coder_is_told_what_already_failed` still passes).
 

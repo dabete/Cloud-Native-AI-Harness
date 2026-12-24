@@ -2,7 +2,7 @@
 
 **Status: approved by the user on 2026-12-18.**
 
-Piece 3 of `docs/superpowers/plans/roadmap.md`, branch `feat/project-copy`. It builds "The copy" and "Approving" from `2026-12-17-agent-library-design.md`.
+Piece 3 of `docs/PLAN.md`, branch `feat/project-copy`. It builds "The copy" and "Approving" from `2026-12-17-agent-library-design.md`.
 
 ## Why
 

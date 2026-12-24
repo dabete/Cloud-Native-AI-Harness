@@ -2,7 +2,7 @@
 
 **Status: approved by the user on 2026-12-20.** The clean package list under "Setup" was added afterwards, to make the approved ready-built rule hold.
 
-Piece 4 of `docs/superpowers/plans/roadmap.md`, branch `feat/sandbox-service`. It builds the sandbox parts of "Where it runs" and "Sandbox internet" from `2026-12-17-agent-library-design.md`.
+Piece 4 of `docs/PLAN.md`, branch `feat/sandbox-service`. It builds the sandbox parts of "Where it runs" and "Sandbox internet" from `2026-12-17-agent-library-design.md`.
 
 ## Why
 
