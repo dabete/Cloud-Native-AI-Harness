@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
 
-from openai import BadRequestError, OpenAI, RateLimitError
+from openai import APIError, BadRequestError, OpenAI, RateLimitError
 
 from .ai_settings import AISettings
+from .keys import SHORTEST, hide
 
 # several workers share one per-minute token limit, so allow enough tries to outlast a minute
 MAX_TRIES = 10
@@ -15,6 +16,16 @@ LONGEST_WAIT = 300  # seconds; a longer one means the daily limit is used up
 
 class AILimitReached(Exception):
     """The message is shown to the user."""
+
+
+class AIError(Exception):
+    """What the AI or the connection said, without the key. It is saved as the reason a task failed."""
+
+
+def without_key(text: str, key: str) -> str:
+    if len(key) >= SHORTEST:
+        return hide(text, "AI key", key)
+    return text.replace(key, "[AI key hidden]") if key else text
 
 
 @dataclass
@@ -52,12 +63,16 @@ class OpenAICompatibleClient:
     def __init__(self, settings: AISettings):
         self._client = OpenAI(base_url=settings.address, api_key=settings.key or "not-needed")
         self._model = settings.model
+        self._key = settings.key
 
     def ask(self, messages: list[dict], tools: list[dict]) -> Reply:
         kwargs = {"tools": tools} if tools else {}
-        response = create_with_retry(
-            self._client, model=self._model, messages=messages, **kwargs
-        )
+        try:
+            response = create_with_retry(
+                self._client, model=self._model, messages=messages, **kwargs
+            )
+        except APIError as error:
+            raise AIError(without_key(str(error), self._key)) from None
         choice = response.choices[0]
         message = choice.message.model_dump(exclude_none=True)
         # the loop treats a known ID as already done, so a reused ID must be replaced

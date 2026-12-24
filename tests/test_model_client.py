@@ -7,7 +7,7 @@ from openai.types.chat import ChatCompletionMessage
 
 from harness.ai_settings import AISettings
 import harness.model_client as model_client
-from harness.model_client import OpenAICompatibleClient
+from harness.model_client import AIError, OpenAICompatibleClient, without_key
 
 
 def completion(message, usage=SimpleNamespace(total_tokens=10)):
@@ -19,7 +19,7 @@ def add_call(call_id):
     return {"id": call_id, "type": "function", "function": {"name": "add", "arguments": "{}"}}
 
 
-def make_client(*outcomes):
+def make_client(*outcomes, key="key"):
     """A client whose AI gives these outcomes in order; exceptions are raised."""
     outcomes = list(outcomes)
 
@@ -29,7 +29,7 @@ def make_client(*outcomes):
             raise outcome
         return outcome
 
-    client = OpenAICompatibleClient(AISettings("http://test/v1", "key", "some-model"))
+    client = OpenAICompatibleClient(AISettings("http://test/v1", key, "some-model"))
     client._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return client
 
@@ -83,8 +83,21 @@ def test_retry_outlasts_rate_limits_and_invalid_tool_calls(monkeypatch):
 
 def test_other_bad_requests_are_not_retried():
     client = make_client(api_error(BadRequestError, 400, "invalid model"), completion({"content": "ok"}))
-    with pytest.raises(BadRequestError):
+    with pytest.raises(AIError):
         client.ask([], [])
+
+
+def test_errors_do_not_hold_the_key():
+    client = make_client(api_error(BadRequestError, 400, "Incorrect API key: secret-of-a"), key="secret-of-a")
+    with pytest.raises(AIError) as failed:
+        client.ask([], [])
+    assert str(failed.value) == "Incorrect API key: [AI key hidden]"
+    assert failed.value.__cause__ is None and failed.value.__suppress_context__
+
+
+def test_without_key():
+    assert without_key("bad key ollama!", "ollama") == "bad key [AI key hidden]!"  # shorter than hide() looks for
+    assert without_key("all fine", "") == "all fine"
 
 
 def rate_limited(wait):
