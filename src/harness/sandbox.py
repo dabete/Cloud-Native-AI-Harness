@@ -1,4 +1,5 @@
 """Start the containers that run untrusted code. Only sandbox_service.py uses this: it needs the Docker socket."""
+import os
 import re
 import shutil
 import threading
@@ -14,11 +15,12 @@ from .python_project import SandboxError, clean_package_list
 
 COPIES = Path("/copies")
 ENVS = Path("/envs")  # each copy's installed packages
-COPIES_VOLUME = "harness_copies"  # these names are set in compose.yaml
-ENVS_VOLUME = "harness_envs"
+# A second stack on the same computer needs its own three names. The defaults match compose.yaml.
+COPIES_VOLUME = os.environ.get("COPIES_VOLUME", "harness_copies")
+ENVS_VOLUME = os.environ.get("ENVS_VOLUME", "harness_envs")
 
 IMAGE = "ghcr.io/astral-sh/uv:python3.13-trixie"
-LABEL = "harness.sandbox"
+LABEL = os.environ.get("SANDBOX_LABEL", "harness.sandbox")
 SETUP_MINUTES = 10
 COMMAND_MINUTES = 5
 KEEP_START, KEEP_END = 5_000, 15_000  # characters of output
