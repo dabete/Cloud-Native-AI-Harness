@@ -53,7 +53,7 @@ function AIForm({ saved, setSaved }: { saved: AISettings; setSaved: (saved: AISe
       {saved.problem && <p className="refusal" role="alert">Your .env file was changed but not used. {saved.problem}</p>}
       <p>{inUse(saved)}</p>
       {saved.paused_tasks > 0 && <p>{saved.paused_tasks === 1 ? "1 paused task" : `${saved.paused_tasks} paused tasks`} will
-        carry on with the AI you save here. It then receives their conversations, including code in them.</p>}
+        carry on with the AI you save here. That AI then receives the whole conversation, including code in it.</p>}
       <form className="fields" onSubmit={save} autoComplete="off">
         <label>Address, such as https://api.groq.com/openai/v1
           <input required value={form.address} onChange={event => change({ address: event.target.value })} /></label>
@@ -71,14 +71,14 @@ function AIForm({ saved, setSaved }: { saved: AISettings; setSaved: (saved: AISe
                  onChange={event => change({ messageTokens: event.target.value })} />
           <small id="size-hint">Raise it if your AI can read more. A task may then use more tokens before it pauses, which
             can cost more.</small></label>
+        {refusal && <p className="refusal" role="alert">{refusal}</p>}
         <div className="row">
           <button type="button" disabled={busy} onClick={event => test(event.currentTarget)}>{testing ? "Testing..." : "Test"}</button>
           <button className="go" disabled={busy}>Save</button>
+          {/* a result is about one form, so it goes away when the form changes */}
+          <p role="status">{testing ? "Asking the AI. This can take a minute." : result?.form === form && result.text}</p>
         </div>
       </form>
-      {/* a result is about one form, so it goes away when the form changes */}
-      <p role="status">{testing ? "Asking the AI. This can take a minute." : result?.form === form && result.text}</p>
-      {refusal && <p className="refusal" role="alert">{refusal}</p>}
     </>
   )
 }
