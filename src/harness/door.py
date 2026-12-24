@@ -124,7 +124,7 @@ def _serve(client: socket.socket) -> None:
         host, port, request = _understand(head)
     except BadRequest:
         return _reply(client, "400 Bad request")
-    if ALLOWED and not _listed(host, port, request):
+    if ALLOWED is not None and not _listed(host, port, request):
         _log("refused a website not saved with the key")  # without its name, which could hold the key
         return _reply(client, f"403 {NOT_LISTED}")
     name = f"{ascii(host)[1:-1]}:{port}"  # ascii: a program chooses the name, and could forge log lines with it

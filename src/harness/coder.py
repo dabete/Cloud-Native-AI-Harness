@@ -316,15 +316,23 @@ def _new_id() -> str:
 
 
 def _warning(ask: dict) -> str:
-    if not ask.get("key"):
-        return WARNING
-    return KEY_WARNING if ask["websites"] else f"{NOT_SAVED} {KEY_WARNING}"
+    """What the user must know before allowing it."""
+    text = KEY_WARNING if ask.get("key") else WARNING
+    if ask.get("key") and not ask["websites"]:
+        text = f"{NOT_SAVED} {text}"
+    return f"{CUT_OFF} {text}" if ask.get("cut_off") else text
+
+
+def asked_again(ask: dict, **changes) -> dict:
+    """The question with these changes, as a new one that the user has to read."""
+    changed = {**ask, **changes, "id": _new_id()}
+    return {**changed, "warning": _warning(changed)}
 
 
 def cut_off(ask: dict) -> dict:
     """The question to ask again, after an allowed command started and nobody knows how far it got."""
     kept = {name: value for name, value in ask.items() if name not in ("allowed", "started")}
-    return {**kept, "id": _new_id(), "cut_off": True, "warning": f"{CUT_OFF} {_warning(ask)}"}
+    return asked_again(kept, cut_off=True)
 
 
 def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str) -> str | None:

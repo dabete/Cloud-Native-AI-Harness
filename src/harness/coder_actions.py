@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import database as db
 from . import project_copy, sandbox_client
-from .coder import COPIES, CUT_OFF, KEPT, MESSAGE_TOKENS, cut_off
+from .coder import COPIES, CUT_OFF, KEPT, MESSAGE_TOKENS, asked_again, cut_off
 from .python_project import SandboxError, package_list
 from .short_messages import kept_size, tokens
 
@@ -158,11 +158,12 @@ def answer_packages(task_id: int, allow: bool, reason: str = "") -> None:
 
 
 def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False,
-                    ask_id: str = "", key: str = "") -> None:
+                    ask_id: str = "", key_name: str = "") -> None:
     """To allow, `ask_id` must name the question that waits now, so an old click cannot allow a command the user
     never saw. A command that was cut off also needs `again`, and one that uses a key needs that key's name."""
     if reason:
         _check_length(reason)
+    changed = None
     with db.locked_task(task_id) as task:
         _require(task, "allow_internet" if allow else "refuse_internet")
         if not allow:
@@ -172,15 +173,23 @@ def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = F
                          "as ask_id.")
         elif _may_have_run(task.ask) and not again:
             raise NotNow(f"{CUT_OFF} To run it again, allow it with again=true.")
-        elif key != task.ask.get("key", ""):
+        elif key_name != task.ask.get("key", ""):
             wanted = task.ask.get("key")
-            raise NotNow(f"This command also uses the key {wanted}. To allow both, add key={wanted}." if wanted else
+            raise NotNow(f"This command also uses the key {wanted}. To allow both, add key_name={wanted}." if wanted else
                          "This command does not use a key.")
         else:
-            websites = {"websites": sandbox_client.list_keys().get(key)} if key else {}  # as they are now
-            if key and not websites["websites"]:
-                raise NotNow(f"Save the key {key} first.")
-            task.change(status="pending", ask={**task.ask, **websites, "allowed": True}, crashes_from=task.pickups)
+            websites = sandbox_client.list_keys().get(key_name) if key_name else None
+            if key_name and not websites:
+                raise NotNow(f"Save the key {key_name} first.")
+            if key_name and task.ask["websites"] and websites != task.ask["websites"]:
+                changed = websites
+                task.change(ask=asked_again(task.ask, websites=websites))
+            else:
+                task.change(status="pending", crashes_from=task.pickups,
+                            ask={**task.ask, **({"websites": websites} if key_name else {}), "allowed": True})
+    if changed:  # only now, because an exception inside would undo the new question
+        raise NotNow(f"You changed this key since the Coder asked: it now works with {', '.join(changed)}. "
+                     "Read the request again, then allow it with its new id.")
 
 
 def _refuse(task, reason: str) -> None:

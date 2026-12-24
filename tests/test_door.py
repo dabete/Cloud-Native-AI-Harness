@@ -216,3 +216,8 @@ def test_listed_website_with_a_private_address_is_refused(listed, lookup):
 def test_refused_names_are_not_logged(listed, capsys):
     through(f"CONNECT {SECRET}.evil.test:443 HTTP/1.1\r\n\r\n".encode())
     assert capsys.readouterr().out == "refused a website not saved with the key\n"
+
+
+def test_an_empty_setting_does_not_open_everything(lookup, monkeypatch):
+    monkeypatch.setattr(door, "ALLOWED", "")
+    assert through(b"CONNECT api.x.test:443 HTTP/1.1\r\n\r\n").startswith(NOT_LISTED)

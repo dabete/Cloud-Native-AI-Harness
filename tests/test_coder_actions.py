@@ -415,27 +415,27 @@ KEY = {**INTERNET, "key": "WEATHER_KEY", "websites": ["api.weather.com"], "warni
 def test_key_must_be_named_to_allow_it(user, key):
     user.keys = {"WEATHER_KEY": ["api.weather.com"], "OTHER_KEY": ["x.com"]}
     wants_internet(user, "waiting", KEY)
-    with pytest.raises(NotNow, match="also uses the key WEATHER_KEY. To allow both, add key=WEATHER_KEY"):
-        actions.answer_internet(1, True, ask_id="one", key=key)
+    with pytest.raises(NotNow, match="also uses the key WEATHER_KEY. To allow both, add key_name=WEATHER_KEY"):
+        actions.answer_internet(1, True, ask_id="one", key_name=key)
     assert user.status == "waiting" and user.task["ask"] == KEY
-    actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+    actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY")
     assert user.status == "pending" and user.task["ask"] == {**KEY, "allowed": True}
 
 
 def test_unsaved_key_cannot_be_allowed(user):
     wants_internet(user, "waiting", {**KEY, "websites": []})
     with pytest.raises(NotNow, match="Save the key WEATHER_KEY first"):
-        actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+        actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY")
     assert user.status == "waiting"
     user.keys = {"WEATHER_KEY": ["api.weather.com"]}
-    actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+    actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY")
     assert user.status == "pending" and user.task["ask"]["websites"] == ["api.weather.com"]
 
 
 def test_naming_a_key_for_a_command_without_one(user):
     wants_internet(user, "waiting", INTERNET)
     with pytest.raises(NotNow, match="does not use a key"):
-        actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+        actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY")
 
 
 def test_refused_key_tells_the_coder(user):
@@ -443,3 +443,18 @@ def test_refused_key_tells_the_coder(user):
     actions.answer_internet(1, False)
     assert user.messages()[-1]["content"] == (
         "The user did not allow this command to use the internet and the key WEATHER_KEY.")
+
+
+@pytest.mark.parametrize("ask, warning", [(KEY, coder.KEY_WARNING), (
+    {**KEY, "cut_off": True, "warning": "old"}, f"{coder.CUT_OFF} {coder.KEY_WARNING}")], ids=["new", "cut off"])
+def test_changed_websites_are_shown_before_they_can_be_allowed(user, ask, warning):
+    user.keys = {"WEATHER_KEY": ["b.com"]}
+    wants_internet(user, "waiting", ask)
+    with pytest.raises(NotNow, match="now works with b.com"):
+        actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY", again=True)
+    shown = user.task["ask"]
+    assert user.status == "waiting" and without_id(shown) == {**without_id(ask), "websites": ["b.com"], "warning": warning}
+    with pytest.raises(NotNow, match="another request"):  # a second click on the old one
+        actions.answer_internet(1, True, ask_id="one", key_name="WEATHER_KEY", again=True)
+    actions.answer_internet(1, True, ask_id=shown["id"], key_name="WEATHER_KEY", again=True)
+    assert user.status == "pending" and user.task["ask"] == {**shown, "allowed": True}

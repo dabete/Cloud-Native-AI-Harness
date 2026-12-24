@@ -56,7 +56,7 @@ The cost: it cannot save an API's reply into the project, for example as test da
 
 **Asking.** `run_with_internet` gets an optional `key`, one name for each command. The Coder's instructions list the saved names and websites. It may ask for a name that is not saved; the request then says so, and Allow is refused until the user saves it.
 
-**Allowing.** The internet action gets a `key` parameter, which must name the key in the request. Without it, Allow is refused with the reason. This is the separate permission. Allowing only the internet is not offered, because the command would fail.
+**Allowing.** The internet action gets a `key_name` parameter, which must name the key in the request. Without it, Allow is refused with the reason. If the user changed the key's websites since the request, Allow is refused once and the request shows the new ones. This is the separate permission. Allowing only the internet is not offered, because the command would fail.
 
 **Running it.** The worker sends the name, and the sandbox service sets the value as an environment variable with that name for this one container. Setup, tests, ordinary commands and internet commands without a key never get one.
 
@@ -111,3 +111,7 @@ Tried on the real stack on 2026-12-24 with a scripted AI and a made-up key:
 Found by a review afterwards:
 
 - `pytest` shortens long values in its messages by itself (`'sk-i0VpEBOWf...o63bbH6xnAbnB'`), so hiding only the whole key left most of a short one. Pieces are now hidden too.
+- On the real stack, a failing `pytest` check of a 35-character key showed the AI 6 characters of it, below the limit of 8.
+- `key-door` opened every public website when its setting was present but empty. It now opens none, and `tests/test_compose.py` guards the settings that keep keys safe.
+
+A real API, on the same day, with a scripted AI: NASA's asteroid service answered 200 with its public `DEMO_KEY`, and 403 with a wrong key. Its picture service was down, with or without the harness.

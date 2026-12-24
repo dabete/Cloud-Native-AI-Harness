@@ -99,7 +99,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
 | State | What you can do (`POST /coder-tasks/{id}/...`) |
 |---|---|
 | Working | `stop`: it finishes the tool it is running, then waits |
-| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true&ask_id=...` or `allow=false` (add `key=NAME` if it uses a key), `continue`, `approve` (paused only), `discard` |
+| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true&ask_id=...` or `allow=false` (add `key_name=NAME` if it uses a key), `continue`, `approve` (paused only), `discard` |
 | Ready to review | `approve`, `write` (to ask for changes), `discard`. See the changes at `GET /coder-tasks/{id}/changes` |
 | Failed | `write`, `continue`, `discard` |
 | Approved, Discarded | Nothing; the conversation stays |
@@ -118,7 +118,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
   already have done its work: `internet?allow=true&ask_id=...&again=true` repeats it.
 - A command can also use an API key, without the AI seeing it. Save the key on the `/docs` page (`PUT /keys/{name}`)
   under a name such as `WEATHER_KEY`, with the websites it is for. The Coder asks for it by name, and you allow both
-  at once: `internet?allow=true&ask_id=...&key=WEATHER_KEY`. The command finds the key in the environment variable
+  at once: `internet?allow=true&ask_id=...&key_name=WEATHER_KEY`. The command finds the key in the environment variable
   with that name, reaches only those websites, and cannot change the project's files. `GET /keys` lists names and
   websites, never values.
 - If you changed the same lines yourself, approving applies nothing. Your files become the copy's starting
