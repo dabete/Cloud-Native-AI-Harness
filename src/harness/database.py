@@ -144,11 +144,13 @@ JSON_COLUMNS = ("before", "after", "ask", "packages")
 
 
 def get_coder_task(task_id):
+    """Read in one query, so that the status and the question are from the same moment."""
+    columns = ("prompt", "status", "reason", *CODER_COLUMNS)
     with psycopg.connect(DB_URL) as conn:
         row = conn.execute(
-            f"SELECT {', '.join(CODER_COLUMNS)} FROM coder_tasks WHERE task_id = %s", (task_id,)
+            f"SELECT {', '.join(columns)} FROM coder_tasks JOIN tasks ON id = task_id WHERE task_id = %s", (task_id,)
         ).fetchone()
-        return row and dict(zip(CODER_COLUMNS, row))
+        return row and dict(zip(columns, row))
 
 
 class LockedTask:

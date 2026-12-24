@@ -106,11 +106,11 @@ def test_no_task_without_a_copy(api, client, monkeypatch):
 def test_coder_task_shows_its_result(api, client, monkeypatch):
     steps = [{"role": "assistant", "tool_calls": []}, {"role": "tool", "content": "x"},
              {"role": "assistant", "content": "I fixed it."}]
-    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
-    monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
-        "copy_id": "ab12cd34", "before": {"status": "failed", "failing": ["t::a"]}, "after": {"status": "passed", "failing": []},
+    task = {
+        "prompt": "Fix it", "status": "done", "reason": None, "copy_id": "ab12cd34", "before": {"status": "failed", "failing": ["t::a"]}, "after": {"status": "passed", "failing": []},
         "outcome": "finished",
-        "ask": None})
+        "ask": None}
+    monkeypatch.setattr(api, "get_coder_task", lambda task_id: task)
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps)
     assert client.get("/coder-tasks/7").json() == {
         "id": 7, "prompt": "Fix it", "copy_id": "ab12cd34", "status": "done", "state": "ready to review",
@@ -119,11 +119,22 @@ def test_coder_task_shows_its_result(api, client, monkeypatch):
                                             "after": {"status": "passed", "failing": []}, "now_passing": ["t::a"]},
         "steps": steps}
     # an answer that is still being checked is not a summary yet
-    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "running", None))
+    task["status"] = "running"
     assert client.get("/coder-tasks/7").json()["summary"] is None
-    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "done", None))
+    task["status"] = "done"
     monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: steps[:2])
     assert client.get("/coder-tasks/7").json()["summary"] is None
+
+
+def test_task_that_starts_waiting_while_it_is_opened(api, client, monkeypatch):
+    """Its status and its question must come from one moment."""
+    monkeypatch.setattr(api, "get_coder_task", lambda task_id: {
+        "prompt": "Fix it", "status": "running", "reason": None, "copy_id": "ab12cd34", "before": None, "after": None,
+        "outcome": None, "ask": None})
+    monkeypatch.setattr(api, "get_task", lambda task_id: (7, "Fix it", "waiting", None))  # a moment later
+    monkeypatch.setattr(api, "build_steps_from_task", lambda task_id: [])
+    task = client.get("/coder-tasks/7").json()
+    assert (task["status"], task["ask"], task["can"]) == ("running", None, ["stop"])
 
 
 def test_unknown_or_old_style_task_is_not_a_coder_task(api, client, monkeypatch):

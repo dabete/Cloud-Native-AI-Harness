@@ -198,13 +198,13 @@ def check_coder_task(task_id: int):
     coder_task = get_coder_task(task_id)
     if coder_task is None:
         raise HTTPException(status_code=404, detail="Coder task not found")
-    (id, prompt, status, reason) = get_task(task_id)
+    status = coder_task["status"]
     steps = build_steps_from_task(task_id)
     answers = [step["content"] for step in steps if step["role"] == "assistant" and step.get("content")
                and not step.get("tool_calls")]
     return {
-        "id": id,
-        "prompt": prompt,
+        "id": task_id,
+        "prompt": coder_task["prompt"],
         "copy_id": coder_task["copy_id"],
         "status": status,
         "state": coder_actions.state(status),
@@ -212,7 +212,7 @@ def check_coder_task(task_id: int):
         "can": [ACTION_NAMES.get(name, name) for name in coder_actions.allowed(status, coder_task["ask"])],
         "outcome": coder_task["outcome"],
 
-        "reason": reason,
+        "reason": coder_task["reason"],
         "summary": answers[-1] if answers and status in ("done", "failed") else None,
         "tests": {"before": coder_task["before"], "after": coder_task["after"],
                   "now_passing": now_passing(coder_task["before"], coder_task["after"])},
