@@ -3,6 +3,7 @@
 It limits where a program connects, not what it sends."""
 import ipaddress
 import socket
+import sys
 import threading
 from urllib.parse import urlsplit
 
@@ -91,6 +92,11 @@ def _reply(client: socket.socket, status: str) -> None:
             break
 
 
+def _log(text: str) -> None:
+    sys.stdout.write(text + "\n")  # in one piece: print writes the line end separately, so threads mix their lines
+    sys.stdout.flush()
+
+
 def _serve(client: socket.socket) -> None:
     client.settimeout(IDLE_SECONDS)
     try:
@@ -104,13 +110,13 @@ def _serve(client: socket.socket) -> None:
     try:
         address = public_address(host, port)
     except Refused:
-        print(f"refused {name}")
+        _log(f"refused {name}")
         return _reply(client, f"403 {REFUSED}")
     try:
         website = socket.create_connection((address, port), timeout=CONNECT_SECONDS)
     except OSError:
         return _reply(client, "502 Could not connect")
-    print(f"opened {name} ({address})")
+    _log(f"opened {name} ({address})")
     with website:
         website.settimeout(IDLE_SECONDS)
         if request is None:

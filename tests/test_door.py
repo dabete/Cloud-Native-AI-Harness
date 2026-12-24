@@ -135,6 +135,13 @@ def test_a_program_that_says_nothing_is_let_go(lookup):
     assert through(b"") == b""
 
 
+def test_log_lines_of_two_connections_do_not_mix(local_server, monkeypatch):
+    written = []
+    monkeypatch.setattr(door.sys, "stdout", type("Out", (), {"write": written.append, "flush": lambda self: None})())
+    through(b"CONNECT x.test:%d HTTP/1.1\r\n\r\n" % local_server)
+    assert written == [f"opened x.test:{local_server} (127.0.0.1)\n"]  # one write for each line
+
+
 def test_each_address_is_logged(local_server, monkeypatch, capsys):
     through(b"CONNECT x.test:%d HTTP/1.1\r\n\r\n" % local_server)
 

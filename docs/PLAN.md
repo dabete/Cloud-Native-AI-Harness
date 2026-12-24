@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 6b.3**
+**Next: 6b.7**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -103,10 +103,10 @@ The Coder asks, you allow it, and that one command can use the internet. Design:
 
 - [x] **6b.1 Agree the design.** Done when the design is marked approved by the user.
 - [x] **6b.2 Build the fence.** A proxy, the door, is the only way out. Done when a sandbox with internet, including the one that installs packages, opens a public website but cannot reach the app (8000), the database (5434), `host.docker.internal` or a home network address. Test each on the real stack.
-- [ ] **6b.3 The Coder can ask.** Done when asking makes the task wait and shows the exact command, the reason, the warning and the files the Coder changed.
-- [ ] **6b.4 Allow it once.** Done when the allowed command reaches the internet, exactly as shown, and the next command has none.
-- [ ] **6b.5 Refuse it.** Done when nothing runs, and the Coder gets the refusal and the user's reason, then carries on.
-- [ ] **6b.6 Survive crashes.** Done when a command cut off by a crash is asked about again, and the crash-at-every-point test shows it never runs twice on one permission.
+- [x] **6b.3 The Coder can ask.** Done when asking makes the task wait and shows the exact command, the reason, the warning and the files the Coder changed.
+- [x] **6b.4 Allow it once.** Done when the allowed command reaches the internet, exactly as shown, and the next command has none.
+- [x] **6b.5 Refuse it.** Done when nothing runs, and the Coder gets the refusal and the user's reason, then carries on.
+- [x] **6b.6 Survive crashes.** Done when a command cut off by a crash is asked about again, and the crash-at-every-point test shows it never runs twice on one permission.
 - [ ] **6b.7 Try it and finish.** Done when all of the above worked on the real stack, the README describes it, and the branch is merged.
 
 ## 6c. Keys for APIs (`feat/api-keys`)

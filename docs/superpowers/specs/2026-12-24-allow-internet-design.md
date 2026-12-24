@@ -95,3 +95,12 @@ Keys (6c), allowing a site or a task permanently, choosing which sites are allow
 - On a network with no way out, a program that ignored the proxy could not connect to a public site. Through a small test proxy, a public site opened, and the computer and the home router's address were refused.
 - The router did not answer even without a fence, so blocking the home network needs a better test: use a device that does answer.
 - A firewall also blocked the computer. Its first version broke website names, because Docker's name lookup uses a private address.
+
+## Learned while building
+
+- On an internal Docker network, services of Docker's own machine still answered a sandbox at the network's gateway (port 111). The fenced network now uses Docker's isolated gateway mode, which needs Docker 28 or newer.
+- Without `NO_PROXY=localhost,127.0.0.1`, a program's call to its own server goes to the door and fails.
+- Python calls multicast addresses public, so the door refuses them by name.
+- If a task fails while an allowed command runs, `continue` must show the question again, and the Coder must not be told that the command did not run.
+- On the real stack: a public site opened; the app, port 5434, `host.docker.internal` and this computer's home network address did not, with the proxy and when ignoring it. The computer's home address did not answer an ordinary container either, so for the home network the proof is the door's refusal and the missing route, not a before-and-after comparison.
+- A worker killed during an allowed command led to a new question 29 seconds later. It survived a restart of the whole stack, and the website had been opened once until the user allowed it again.

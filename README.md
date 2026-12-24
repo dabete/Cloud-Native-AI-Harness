@@ -22,6 +22,9 @@ flowchart LR
     DB <-->|claim task, save each step| W[Workers x3]
     W <-->|next step?| LLM[any OpenAI-compatible AI]
     W -->|run code| S[Sandbox containers<br/>no network, 10 s limit]
+    W -->|install packages, or one command you allowed| O[Sandbox with internet]
+    O -->|only way out| D[Door<br/>refuses private addresses]
+    D --> I((Public<br/>websites))
 ```
 
 - **Agent loop:** the model either answers or asks for a tool. The worker runs the tool,
@@ -93,7 +96,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
 | State | What you can do (`POST /coder-tasks/{id}/...`) |
 |---|---|
 | Working | `stop`: it finishes the tool it is running, then waits |
-| Needs you | It asked a question, wants packages, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `continue`, `approve` (paused only), `discard` |
+| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true` or `false`, `continue`, `approve` (paused only), `discard` |
 | Ready to review | `approve`, `write` (to ask for changes), `discard`. See the changes at `GET /coder-tasks/{id}/changes` |
 | Failed | `write`, `continue`, `discard` |
 | Approved, Discarded | Nothing; the conversation stays |
@@ -105,6 +108,10 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
   A short answer to a question, up to 300 characters, is always accepted.
 - New packages need your permission. You see what the list really adds, not the Coder's description. If the
   project has a `uv.lock`, run `uv lock` after approving.
+- Commands have no internet. The Coder can ask for it for one command: you see the exact command, its reason and
+  the files the Coder changed. That command can read and send anything in the project copy, so read it first. The
+  next command has no internet again. If a crash cuts the command off, you are asked again, because it may
+  already have done its work: `internet?allow=true&again=true` repeats it.
 - If you changed the same lines yourself, approving applies nothing. Your files become the copy's starting
   point, the Coder fits its changes around yours, and the task comes back to you to approve again.
 - `discard` deletes the copy and its packages.
@@ -175,10 +182,15 @@ They send only a copy ID and the command or code. The service chooses the image,
 network. It has no published port and cannot reach the database.
 
 What limits a sandbox:
-- Every command gets a new container, deleted afterwards, with no network and no extra Linux privileges.
+- Every command gets a new container, deleted afterwards, with no network and no extra Linux privileges. The only
+  exception to "no network" is a Coder command you allowed.
 - A command in a copy can change that copy's files, but not its `.git` or its installed packages.
-- Setup has internet, so it runs no code from packages or the project: it installs only ready-built
-  packages, from a clean list the service writes. This matters because a container with internet can
-  reach apps on your own computer, including this one.
+- Setup, and a command you allowed, can use the internet only through the `door` service, a small proxy. It refuses
+  every address that is not public, so they cannot reach apps on your own computer or home network. Programs that
+  ignore the proxy get no connection. This needs Docker 28 or newer. `docker compose logs door` lists the websites.
+- Setup runs no code from packages or the project: it installs only ready-built packages, from a clean list the
+  service writes. So the packages themselves cannot use its connection.
 
-What it does not cover: a flaw in the sandbox service itself, in uv or in Docker. Disk space is not limited.
+What it does not cover: the door limits where a command connects, not what it sends, and anything you published on
+the internet from home counts as public. Two sandboxes with internet at the same moment could reach each other. Nor
+does it cover a flaw in the sandbox service itself, in uv or in Docker. Disk space is not limited.
