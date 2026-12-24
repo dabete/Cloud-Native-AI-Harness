@@ -29,8 +29,8 @@ KEEP_START, KEEP_END = 5_000, 15_000  # characters of output
 
 NO_INTERNET = re.compile("Temporary failure in name resolution|Name or service not known|"
                          "No address associated with hostname|Network is unreachable|Could not resolve host|"
-                         "Failed to establish a new connection|Could not resolve proxy|" + door.REFUSED,
-                         re.IGNORECASE)
+                         "Failed to establish a new connection|Could not resolve proxy|CONNECT tunnel failed|"
+                         + "|".join((door.REFUSED, door.UNKNOWN, door.NO_ANSWER)), re.IGNORECASE)
 OFFLINE_NOTE = "This sandbox has no internet, so this may not be a bug in the code."
 ONLINE_NOTE = ("Internet goes through a proxy here. Private addresses, programs that ignore the proxy, and connections "
                "that are not web requests do not work, so this may not be a bug in the code.")

@@ -145,9 +145,10 @@ def answer_packages(task_id: int, allow: bool, reason: str = ""):
 
 
 @app.post("/coder-tasks/{task_id}/internet")
-def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False):
-    """Allow or refuse the internet for the one command the Coder asked for. A command that was cut off needs again."""
-    coder_actions.answer_internet(task_id, allow, reason, again)
+def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False, ask_id: str = ""):
+    """Allow or refuse the internet for the one command the Coder asked for. To allow it, give the `id` shown in `ask`.
+    A command that was cut off also needs `again`."""
+    coder_actions.answer_internet(task_id, allow, reason, again, ask_id)
 
 
 @app.post("/coder-tasks/{task_id}/approve")

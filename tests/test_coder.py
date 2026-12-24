@@ -69,6 +69,7 @@ class World:
             coder.project_copy: {"base": lambda copies, copy_id: "start",
                                  "save_point": self.point(self.save_point), "restore": self.point(self.restore),
                                  "is_ignored": lambda copies, copy_id, name: name.endswith(".log"),
+                                 "ignored_files": lambda copies, copy_id: ["scratch/"],
                                  "changed_files": lambda copies, copy_id, old, new: sorted(
                                      name for name in {*self.saved_files[old], *self.saved_files[new]}
                                      if self.saved_files[old].get(name) != self.saved_files[new].get(name))},
@@ -677,14 +678,19 @@ def test_after_a_clash_users_own_packages_install_without_asking(world):
 
 
 ASKED = {"kind": "internet", "call_id": "2", "command": "fetch", "reason": "To read the docs",
-         "warning": coder.WARNING, "changed": ["app.py"]}
+         "warning": coder.WARNING, "changed": ["app.py"], "ignored_by_git": ["scratch/"]}
+
+
+def without_id(ask):
+    return {name: value for name, value in ask.items() if name != "id"}
+
 ONLINE = [asks_for_tools(online("2"), edit("1", "a - b", "a + b")), answers("Done")]
 
 
 def test_internet_is_asked_for_and_used_once(world):
     w = world([ONLINE[0], asks_for_tools(tool_call("3", "run_command", {"command": "next"})), answers("Done")])
     w.finish(until="waiting")
-    assert w.task["ask"] == ASKED and ("fetch", True) not in w.ran
+    assert without_id(w.task["ask"]) == ASKED and ("fetch", True) not in w.ran
     result = w.finish(actions=[allow_internet])
     assert [ran for ran in w.ran if not ran[0].startswith("pytest")] == [("fetch", True), ("next", False)]
     assert result.messages[2] == {"role": "tool", "tool_call_id": "2", "name": "run_with_internet",
@@ -724,7 +730,7 @@ def test_sandbox_lost_while_online_asks_again(world, monkeypatch):
     w = world(ONLINE)
     online_only(w, monkeypatch, refuse_service)
     w.finish(actions=[allow_internet], until="waiting")
-    assert w.task["ask"] == {**ASKED, "cut_off": True, "warning": f"{coder.CUT_OFF} {coder.WARNING}"}
+    assert without_id(w.task["ask"]) == {**ASKED, "cut_off": True, "warning": f"{coder.CUT_OFF} {coder.WARNING}"}
     assert w.files() == {"app.py": b"return a + b\r\n"} and len(w.steps) == 2
 
 
@@ -732,6 +738,23 @@ def test_refused_command_is_explained(world, monkeypatch):
     w = world(ONLINE)
     online_only(w, monkeypatch, refuse)
     assert w.finish(actions=[allow_internet]).messages[2]["content"] == "Error: no list"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_stop_before_the_command_starts_is_obeyed(world, again):
+    """The worker already has the task, but has not reached the command."""
+    w = world(ONLINE)
+    w.finish(until="waiting")
+    allow_internet(w)
+    if again:
+        w.task["ask"] = {**coder.cut_off(w.task["ask"]), "allowed": True}
+    w.task["stop"] = True
+    w.finish(until="waiting")
+    assert ("fetch", True) not in w.ran and not w.task["stop"]
+    if again:
+        assert w.task["ask"]["cut_off"] and "allowed" not in w.task["ask"]
+    else:
+        assert w.task["ask"] == {"kind": "paused", "reason": "You stopped it"}
 
 
 def test_a_crash_anywhere_never_runs_an_allowed_command_twice(world):

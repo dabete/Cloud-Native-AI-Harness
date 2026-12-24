@@ -64,7 +64,7 @@ Changed by the Coder so far: fetch.py, rates.py
 
 **Budget.** Allowing or refusing does not give a new one, the same as answering a question.
 
-**Actions.** `POST /coder-tasks/{id}/internet?allow=true|false&reason=...`, safe to click twice like the others.
+**Actions.** `POST /coder-tasks/{id}/internet?allow=true|false&reason=...&ask_id=...&again=true|false`, safe to click twice like the others.
 
 Added to the Coder's instructions, replacing "Commands have no internet":
 
@@ -98,6 +98,9 @@ Keys (6c), allowing a site or a task permanently, choosing which sites are allow
 
 ## Learned while building
 
+- A second click on Allow could allow the next command, which the user had not seen. Each question now has its own `id`, which Allow must name. Repeating a cut-off command also needs `again=true`.
+- The list of changed files comes from git, so it missed files git ignores. The request now lists those too, as `ignored_by_git`.
+- Stop, pressed after a worker took the task but before the command started, is now obeyed.
 - On an internal Docker network, services of Docker's own machine still answered a sandbox at the network's gateway (port 111). The fenced network now uses Docker's isolated gateway mode, which needs Docker 28 or newer.
 - Without `NO_PROXY=localhost,127.0.0.1`, a program's call to its own server goes to the door and fails.
 - Python calls multicast addresses public, so the door refuses them by name.

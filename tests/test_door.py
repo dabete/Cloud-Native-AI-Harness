@@ -119,7 +119,14 @@ def test_http_is_passed_on_as_the_server_expects(local_server):
 def test_refusal_says_why(lookup):
     lookup["x.test"] = ["127.0.0.1"]
     for request in (b"CONNECT x.test:80 HTTP/1.1\r\n\r\n", b"GET http://x.test/ HTTP/1.1\r\n\r\n"):
-        assert through(request).startswith(b"HTTP/1.1 403 Private address refused\r\n")
+        reply = through(request)
+        assert reply.startswith(b"HTTP/1.1 403 Private address refused\r\n")
+        assert reply.endswith(b"\r\n\r\nPrivate address refused\n")  # curl shows only this part
+
+
+def test_unknown_name_is_not_called_private(lookup):
+    """A typing mistake, or no internet at all, must not look like a private address."""
+    assert through(b"CONNECT nowhere.test:443 HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 403 Unknown website name\r\n")
 
 
 @pytest.mark.parametrize("request_", [
@@ -146,7 +153,7 @@ def test_each_address_is_logged(local_server, monkeypatch, capsys):
     through(b"CONNECT x.test:%d HTTP/1.1\r\n\r\n" % local_server)
 
     def refuse(host, port):
-        raise door.Refused
+        raise door.Refused(door.REFUSED)
 
     monkeypatch.setattr(door, "public_address", refuse)
     through(b"CONNECT y\x07.test:80 HTTP/1.1\r\n\r\n")

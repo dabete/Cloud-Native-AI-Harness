@@ -457,6 +457,17 @@ def test_changed_files_names_new_edited_and_deleted(project, copies):
     assert project_copy.changed_files(copies, copy_id, base(copies, copy_id), work) == [*first[:2], "zz-new.txt"]
 
 
+def test_ignored_files_are_found(project, copies):
+    copy_id = make_copy(project, copies, "here")
+    assert project_copy.ignored_files(copies, copy_id) == []
+    (copies / copy_id / ".gitignore").write_bytes(b"secret.txt\nscratch/\n")
+    (copies / copy_id / "scratch").mkdir()
+    (copies / copy_id / "scratch" / "send.py").write_bytes(b"x")
+    (copies / copy_id / "secret.txt").write_bytes(b"x")
+    (copies / copy_id / "seen.txt").write_bytes(b"x")
+    assert project_copy.ignored_files(copies, copy_id) == ["scratch/", "secret.txt"]
+
+
 def test_is_ignored(project, copies):
     copy_id = make_copy(project, copies, "here")
     assert project_copy.is_ignored(copies, copy_id, "secret.txt")

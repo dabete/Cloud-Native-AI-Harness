@@ -183,7 +183,9 @@ def test_failures_are_explained(ready, container, message):
 
 
 @pytest.mark.parametrize("output", [b"Tunnel connection failed: 403 Private address refused",
-                                    b"Network is unreachable", b"Could not resolve proxy: door"])
+                                    b"Network is unreachable", b"Could not resolve proxy: door",
+                                    b"curl: (56) CONNECT tunnel failed, response 403",
+                                    b"HTTP Error 403: Unknown website name", b"HTTP Error 502: Could not connect"])
 def test_failed_connection_through_the_door_is_explained(ready, output):
     ready.next = FakeContainer(1, output)
     assert sandbox.run_command(ID, "curl x", internet=True)["output"].endswith(

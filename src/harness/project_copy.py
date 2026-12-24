@@ -161,6 +161,12 @@ def changed_files(copies: Path, copy_id: str, old: str, new: str) -> list[str]:
     return sorted(_names(copy, "diff", "--name-only", "-z", "--no-renames", old, new))
 
 
+def ignored_files(copies: Path, copy_id: str) -> list[str]:
+    """Files and folders git ignores. A new copy has none, so the Coder or a command made them, and no diff shows them."""
+    copy, _ = _open(copies, copy_id)
+    return sorted(_names(copy, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"))
+
+
 def is_ignored(copies: Path, copy_id: str, name: str) -> bool:
     copy, _ = _open(copies, copy_id)
     return bool(_git(copy, "check-ignore", "--", name, ok=(0, 1)).strip())

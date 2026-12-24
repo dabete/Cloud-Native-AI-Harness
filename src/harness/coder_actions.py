@@ -156,14 +156,19 @@ def answer_packages(task_id: int, allow: bool, reason: str = "") -> None:
             _refuse(task, reason)
 
 
-def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False) -> None:
-    """`again` is needed to repeat a command that was cut off, so an old click cannot do it by accident."""
+def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False,
+                    ask_id: str = "") -> None:
+    """To allow, `ask_id` must name the question that waits now, so an old click cannot allow a command the user
+    never saw. A command that was cut off also needs `again`."""
     if reason:
         _check_length(reason)
     with db.locked_task(task_id) as task:
         _require(task, "allow_internet" if allow else "refuse_internet")
         if not allow:
             _refuse(task, reason)
+        elif ask_id != task.ask["id"]:
+            raise NotNow("This is another request than the one you allowed. Read it, then allow it with its own id "
+                         "as ask_id.")
         elif _may_have_run(task.ask) and not again:
             raise NotNow(f"{CUT_OFF} To run it again, allow it with again=true.")
         else:

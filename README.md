@@ -96,7 +96,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
 | State | What you can do (`POST /coder-tasks/{id}/...`) |
 |---|---|
 | Working | `stop`: it finishes the tool it is running, then waits |
-| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true` or `false`, `continue`, `approve` (paused only), `discard` |
+| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true&ask_id=...` or `allow=false`, `continue`, `approve` (paused only), `discard` |
 | Ready to review | `approve`, `write` (to ask for changes), `discard`. See the changes at `GET /coder-tasks/{id}/changes` |
 | Failed | `write`, `continue`, `discard` |
 | Approved, Discarded | Nothing; the conversation stays |
@@ -108,10 +108,11 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
   A short answer to a question, up to 300 characters, is always accepted.
 - New packages need your permission. You see what the list really adds, not the Coder's description. If the
   project has a `uv.lock`, run `uv lock` after approving.
-- Commands have no internet. The Coder can ask for it for one command: you see the exact command, its reason and
-  the files the Coder changed. That command can read and send anything in the project copy, so read it first. The
+- Commands have no internet. The Coder can ask for it for one command: you see the exact command, its reason,
+  the files the Coder changed, and any files git ignores, which no diff shows. Allow it with the `id` of the
+  request, so an old click cannot allow a later command. That command can read and send anything in the project copy, so read it first. The
   next command has no internet again. If a crash cuts the command off, you are asked again, because it may
-  already have done its work: `internet?allow=true&again=true` repeats it.
+  already have done its work: `internet?allow=true&ask_id=...&again=true` repeats it.
 - If you changed the same lines yourself, approving applies nothing. Your files become the copy's starting
   point, the Coder fits its changes around yours, and the task comes back to you to approve again.
 - `discard` deletes the copy and its packages.

@@ -1,6 +1,7 @@
 """The Coder: takes a task from a fresh copy to tested changes, and carries on after a crash."""
 import json
 import os
+import secrets
 import time
 from pathlib import Path
 
@@ -170,8 +171,9 @@ class CoderTools(BasicTools):
         if not self._packages["ready"]:
             raise ValueError("The project's packages are not installed, so commands cannot run")
         raise NeedsUser({
-            "kind": "internet", "call_id": self._call_id, "command": command, "reason": reason, "warning": WARNING,
+            "kind": "internet", "id": _new_id(), "call_id": self._call_id, "command": command, "reason": reason, "warning": WARNING,
             "changed": project_copy.changed_files(COPIES, self._copy_id, self._start, self._latest),
+            "ignored_by_git": project_copy.ignored_files(COPIES, self._copy_id),
         })
 
     def run_command(self, command: str) -> str:
@@ -292,16 +294,26 @@ def _install_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, package
     return packages
 
 
+def _new_id() -> str:
+    """Names one question, so that allowing it cannot count for a later one."""
+    return secrets.token_hex(4)
+
+
 def cut_off(ask: dict) -> dict:
     """The question to ask again, after an allowed command started and nobody knows how far it got."""
     kept = {name: value for name, value in ask.items() if name not in ("allowed", "started")}
-    return {**kept, "cut_off": True, "warning": f"{CUT_OFF} {WARNING}"}
+    return {**kept, "id": _new_id(), "cut_off": True, "warning": f"{CUT_OFF} {WARNING}"}
 
 
 def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str) -> str | None:
     """Run the command the user allowed, at most once. Returns the new save point, or None to ask the user again."""
     if not ask.get("started"):
         with db.locked_task(task_id, pickup) as task:
+            if task.stop:  # pressed after a worker took the task, but before the command
+                again = ask.get("cut_off")
+                task.change(status="waiting", stop=False, outcome=None if again else "You stopped it",
+                            ask=cut_off(ask) if again else {"kind": "paused", "reason": "You stopped it"})
+                return None
             task.change(ask={**ask, "started": True})  # first, so a crash from here on is noticed
         try:
             text = _run(copy_id, ask["command"], internet=True)

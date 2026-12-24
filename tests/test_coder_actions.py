@@ -10,11 +10,11 @@ import harness.coder_actions as actions
 from harness.coder_actions import NotNow
 from harness.project_copy import AlreadyApproved, Clash
 from test_coder import (PASSED, Crash, add_six, answers, ask, asks_for_tools, edit, online, packages,  # noqa: F401
-                        tool_call, world)
+                        tool_call, without_id, world)
 
 QUESTION = {"kind": "question", "call_id": "q", "question": "?"}
 PACKAGES = {"kind": "packages", "call_id": "p", "reason": "r", "added": ["six"], "removed": [], "digest": "pytest"}
-INTERNET = {"kind": "internet", "call_id": "i", "command": "fetch", "reason": "r", "warning": coder.WARNING,
+INTERNET = {"kind": "internet", "id": "one", "call_id": "i", "command": "fetch", "reason": "r", "warning": coder.WARNING,
             "changed": []}
 STARTED = {**INTERNET, "allowed": True, "started": True}
 CUT_OFF = coder.cut_off(STARTED)
@@ -39,7 +39,7 @@ RUN = {
     "carry_on": lambda: actions.carry_on(1),
     "allow": lambda: actions.answer_packages(1, True),
     "refuse": lambda: actions.answer_packages(1, False, "no"),
-    "allow_internet": lambda: actions.answer_internet(1, True),
+    "allow_internet": lambda: actions.answer_internet(1, True, ask_id="one"),
     "refuse_internet": lambda: actions.answer_internet(1, False, "no"),
     "approve_task": lambda: actions.approve_task(1),
     "discard": lambda: actions.discard(1),
@@ -191,7 +191,7 @@ def wants_internet(user, status, ask):
 
 def test_allowing_the_internet_keeps_the_budget(user):
     wants_internet(user, "waiting", INTERNET)
-    actions.answer_internet(1, True)
+    actions.answer_internet(1, True, ask_id="one")
     assert user.status == "pending" and user.task["ask"] == {**INTERNET, "allowed": True}
     assert user.task["since_step"] == 0 and len(user.steps) == 1
 
@@ -216,10 +216,27 @@ def test_a_cut_off_command_needs_a_clear_yes(user):
     """A second click, or an old browser tab, must not run it again."""
     wants_internet(user, "waiting", CUT_OFF)
     with pytest.raises(NotNow, match="may already have done its work.*again=true"):
-        actions.answer_internet(1, True)
+        actions.answer_internet(1, True, ask_id=CUT_OFF["id"])
     assert user.status == "waiting" and user.task["ask"] == CUT_OFF
-    actions.answer_internet(1, True, again=True)
+    actions.answer_internet(1, True, again=True, ask_id=CUT_OFF["id"])
     assert user.status == "pending" and user.task["ask"]["allowed"] and "started" not in user.task["ask"]
+
+
+def test_allow_counts_only_for_the_question_the_user_saw(user):
+    user.script[:] = [asks_for_tools(online("i", "first")), asks_for_tools(online("j", "second")), answers("Done")]
+    user.finish(until="waiting")
+    seen = user.task["ask"]["id"]
+    actions.answer_internet(1, True, ask_id=seen)
+    user.finish(until="waiting")
+    for old in (seen, ""):
+        with pytest.raises(NotNow, match="another request"):
+            actions.answer_internet(1, True, ask_id=old)
+    assert ("second", True) not in user.ran and user.status == "waiting"
+
+
+def test_each_cut_off_is_a_new_question():
+    again = coder.cut_off({**CUT_OFF, "allowed": True, "started": True})
+    assert len({"one", CUT_OFF["id"], again["id"]}) == 3
 
 
 @pytest.mark.parametrize("act", [lambda: actions.answer_internet(1, False), lambda: actions.write(1, "no")])
@@ -234,7 +251,7 @@ def test_refusing_a_cut_off_command_says_it_may_have_run(user, act):
 def test_the_warning_of_a_cut_off_command_is_never_lost(user, ask, status, act):
     wants_internet(user, status, ask)
     act()
-    assert user.status == "waiting" and user.task["ask"] == CUT_OFF
+    assert user.status == "waiting" and without_id(user.task["ask"]) == without_id(CUT_OFF)
 
 
 def test_writing_after_a_failure_says_the_command_may_have_run(user):
@@ -247,12 +264,12 @@ def test_stop_before_it_started_asks_again(user):
     user.script[:] = [asks_for_tools(online("i")), answers("Done")]
     user.finish(until="waiting")
     asked = user.task["ask"]
-    actions.answer_internet(1, True)
+    actions.answer_internet(1, True, ask_id=asked["id"])
     actions.stop(1)
     assert user.task["ask"] == PAUSED
     actions.carry_on(1)
     user.finish(until="waiting")
-    assert user.task["ask"] == asked and ("fetch", True) not in user.ran
+    assert without_id(user.task["ask"]) == without_id(asked) and ("fetch", True) not in user.ran
 
 
 def test_approve_then_the_packages_go(user):
@@ -334,7 +351,8 @@ def test_a_crash_anywhere_with_the_real_actions(world, monkeypatch):
 
     def allow_online(w):
         with suppress(NotNow):
-            actions.answer_internet(1, True, again=bool((w.task["ask"] or {}).get("cut_off")))
+            ask = w.task["ask"] or {}
+            actions.answer_internet(1, True, again=bool(ask.get("cut_off")), ask_id=ask.get("id", ""))
 
     def approve(w):
         result = actions.approve_task(1)

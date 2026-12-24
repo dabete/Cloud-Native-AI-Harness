@@ -8,14 +8,17 @@ import threading
 from urllib.parse import urlsplit
 
 PORT = 3128
-REFUSED = "Private address refused"  # sandbox.py looks for it in a command's output
+# sandbox.py looks for these three in a command's output
+REFUSED = "Private address refused"
+UNKNOWN = "Unknown website name"
+NO_ANSWER = "Could not connect"
 LONGEST_HEAD = 65_536  # bytes
 CONNECT_SECONDS = 10
 IDLE_SECONDS = 600  # as long as the longest sandbox may run
 
 
 class Refused(Exception):
-    """The name is unknown, or leads somewhere that is not public."""
+    """The name is unknown, or leads somewhere that is not public. The message says which."""
 
 
 class BadRequest(Exception):
@@ -27,10 +30,10 @@ def public_address(host: str, port: int) -> str:
     try:
         found = [entry[4][0] for entry in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)]
     except (OSError, UnicodeError):  # UnicodeError: a name that cannot exist
-        raise Refused from None
+        raise Refused(UNKNOWN) from None
     for address in map(ipaddress.ip_address, found):
         if not address.is_global or address.is_multicast:  # is_global is true for multicast
-            raise Refused
+            raise Refused(REFUSED)
     return found[0]
 
 
@@ -84,7 +87,9 @@ def _copy(source: socket.socket, target: socket.socket) -> None:
 
 
 def _reply(client: socket.socket, status: str) -> None:
-    client.sendall(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode())
+    body = status.partition(" ")[2] + "\n"  # some programs show only the body
+    client.sendall(f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n"
+                   f"Connection: close\r\n\r\n{body}".encode())
     client.shutdown(socket.SHUT_WR)
     client.settimeout(1)
     for _ in range(16):  # closing with unread data would lose the reply
@@ -109,13 +114,13 @@ def _serve(client: socket.socket) -> None:
     name = f"{ascii(host)[1:-1]}:{port}"  # ascii: a program chooses the name, and could forge log lines with it
     try:
         address = public_address(host, port)
-    except Refused:
+    except Refused as refused:
         _log(f"refused {name}")
-        return _reply(client, f"403 {REFUSED}")
+        return _reply(client, f"403 {refused}")
     try:
         website = socket.create_connection((address, port), timeout=CONNECT_SECONDS)
     except OSError:
-        return _reply(client, "502 Could not connect")
+        return _reply(client, f"502 {NO_ANSWER}")
     _log(f"opened {name} ({address})")
     with website:
         website.settimeout(IDLE_SECONDS)
