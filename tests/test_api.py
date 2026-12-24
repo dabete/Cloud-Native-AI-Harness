@@ -192,3 +192,29 @@ def test_task_changes_come_from_save_points(api, client, monkeypatch):
     monkeypatch.setattr(api, "last_save_point", lambda task_id: "work")
     monkeypatch.setattr(api, "changes_between", lambda copies, copy_id, old, new: f"{copy_id} {old}..{new}")
     assert client.get("/coder-tasks/7/changes").text == "ab12cd34 user..work"
+
+
+SECRET = "sk-secret-value"
+
+
+def test_no_answer_holds_the_key(api, client, monkeypatch):
+    saved = {}
+    monkeypatch.setattr(api.sandbox_client, "save_key", lambda name, value, websites: saved.update({name: (value, websites)}))
+    monkeypatch.setattr(api.sandbox_client, "list_keys", lambda: {name: sites for name, (_, sites) in saved.items()})
+    monkeypatch.setattr(api.sandbox_client, "remove_key", saved.pop)
+    put = client.put("/keys/A_KEY", json={"value": SECRET, "websites": ["a.com"]})
+    assert put.status_code == 200 and saved == {"A_KEY": (SECRET, ["a.com"])}
+    listed = client.get("/keys")
+    assert listed.json() == {"A_KEY": ["a.com"]}
+    removed = client.delete("/keys/A_KEY")
+    assert removed.status_code == 200 and saved == {}
+    assert SECRET not in put.text + listed.text + removed.text
+
+
+@pytest.mark.parametrize("body", [{"value": SECRET}, {"value": [SECRET], "websites": ["x.com"]},
+                                  {"value": SECRET, "websites": SECRET}, SECRET])
+def test_mistakes_do_not_repeat_the_key(client, body):
+    response = client.put("/keys/A_KEY", json=body)
+    assert response.status_code == 422 and SECRET not in response.text
+    broken = client.put("/keys/A_KEY", content='{"value": "%s", oops' % SECRET, headers={"content-type": "application/json"})
+    assert broken.status_code == 422 and SECRET not in broken.text

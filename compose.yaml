@@ -64,6 +64,7 @@ services:
         - /var/run/docker.sock:/var/run/docker.sock  # controls the whole computer, so only this service gets it
         - copies:/copies:ro
         - envs:/envs
+        - keys:/keys  # the user's API keys; nothing else may mount this
       networks: [sandbox]  # not the database's
       restart: unless-stopped
       depends_on:
@@ -93,3 +94,4 @@ volumes:
     name: harness_copies  # sandbox.py uses these two names
   envs:
     name: harness_envs
+  keys:

@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 6c.2**
+**Next: 6c.3**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -115,7 +115,7 @@ One command with internet can use a key you have named. The AI never sees the ke
 
 - [x] **6c.1 Agree the design.** It must settle where keys are kept and what happens if a command prints one.
   Done when the design is marked approved by the user.
-- [ ] **6c.2 Save a key under a name.** Done when a key can be added and removed, and no request to the app ever returns its value.
+- [x] **6c.2 Save a key under a name.** Done when a key can be added and removed, and no request to the app ever returns its value.
 - [ ] **6c.3 Ask for a key by name.** Done when the user sees which key, which command and why, as a separate permission from the internet.
 - [ ] **6c.4 Give it to one command.** Done when only the allowed command receives the key, and the next one does not.
 - [ ] **6c.5 Only its own websites.** Done when a command with a key can reach the websites saved with that key and no others.

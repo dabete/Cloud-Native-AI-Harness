@@ -1,10 +1,13 @@
-"""The only program with the Docker socket. It accepts four narrow requests and chooses everything else itself."""
+"""The only program with the Docker socket. It accepts a few narrow requests and chooses everything
+else itself. It also keeps the user's keys: no answer holds a value."""
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from . import keys
 from .python_project import SandboxError
 from .sandbox import Result, remove_leftovers, remove_packages, run_command, run_python, set_up, stop
 
@@ -16,6 +19,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_exception_handler(RequestValidationError, keys.explain_mistake)
 
 
 class CopyRequest(BaseModel):
@@ -31,6 +35,15 @@ class RunRequest(BaseModel):
     copy_id: str
     command: str
     internet: bool = False
+
+
+class NameRequest(BaseModel):
+    name: str
+
+
+class KeyRequest(NameRequest):
+    value: str
+    websites: list[str]
 
 
 class PythonRequest(BaseModel):
@@ -60,6 +73,21 @@ def stop_command(request: CopyRequest):
 @app.post("/remove-packages")
 def remove(request: CopyRequest):
     remove_packages(request.copy_id)
+
+
+@app.post("/keys/save")
+def save_key(request: KeyRequest):
+    keys.save_key(request.name, request.value, request.websites)
+
+
+@app.post("/keys/list")
+def list_keys() -> dict[str, list[str]]:
+    return keys.list_keys()
+
+
+@app.post("/keys/remove")
+def remove_key(request: NameRequest):
+    keys.remove_key(request.name)
 
 
 @app.post("/python")

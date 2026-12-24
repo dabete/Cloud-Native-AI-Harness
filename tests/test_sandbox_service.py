@@ -81,3 +81,20 @@ def test_remove_packages_reaches_the_sandbox(connected, monkeypatch):
     monkeypatch.setattr(service, "remove_packages", removed.append)
     assert sandbox_client.remove_packages("ab12cd34") is None
     assert removed == ["ab12cd34"]
+
+
+def test_keys_reach_the_store(connected, monkeypatch, tmp_path):
+    monkeypatch.setattr(service.keys, "KEYS", tmp_path)
+    assert sandbox_client.save_key("A_KEY", "secret-value", ["a.com"]) is None
+    assert sandbox_client.list_keys() == {"A_KEY": ["a.com"]}
+    assert sandbox_client.remove_key("A_KEY") is None
+    assert sandbox_client.list_keys() == {}
+    with pytest.raises(SandboxError, match="no saved key"):
+        sandbox_client.remove_key("A_KEY")
+
+
+@pytest.mark.parametrize("body", [{"name": "A_KEY", "value": "secret-value"}, "secret-value",
+                                  {"name": "A_KEY", "value": ["secret-value"], "websites": "secret-value"}])
+def test_mistakes_do_not_repeat_the_key(connected, body):
+    response = sandbox_client._http.post("/keys/save", json=body)
+    assert response.status_code == 422 and "secret-value" not in response.text

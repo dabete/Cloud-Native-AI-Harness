@@ -3,11 +3,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import coder_actions
+from . import coder_actions, sandbox_client
 from .database import *
+from .keys import explain_mistake
 from .project_copy import Clash, CopyError, UnknownCopy, approve, base, changes_between, make_copy, show_changes
 from .python_project import SandboxError
 from .sandbox_client import as_text, run_command, set_up
@@ -20,6 +23,7 @@ SOURCE = os.environ.get("PROJECT_DIR", "")
 create_tables()
 
 app = FastAPI()
+app.add_exception_handler(RequestValidationError, explain_mistake)
 
 
 @app.middleware("http")
@@ -86,6 +90,29 @@ def set_up_copy(copy_id: str):
 def run_in_copy(copy_id: str, command: str = "pytest"):
     """Run a command in the copy, with no internet."""
     return as_text(run_command(copy_id, command))
+
+
+class Key(BaseModel):
+    value: str
+    websites: list[str]
+
+
+@app.put("/keys/{name}")
+def save_key(name: str, key: Key):
+    """Save an API key, or replace it. A command you allow can use it, only with these websites."""
+    sandbox_client.save_key(name, key.value, key.websites)  # in the body: web addresses end up in the server's log
+
+
+@app.get("/keys")
+def list_keys():
+    """The saved keys' names and websites. A value is never shown again."""
+    return sandbox_client.list_keys()
+
+
+@app.delete("/keys/{name}")
+def remove_key(name: str):
+    """Remove a key from this app. To make it useless everywhere, cancel it at the website that gave it to you."""
+    sandbox_client.remove_key(name)
 
 
 ACTION_NAMES = {"carry_on": "continue", "approve_task": "approve", "allow_internet": "allow",

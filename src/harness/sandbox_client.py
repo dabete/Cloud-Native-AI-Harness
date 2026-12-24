@@ -41,6 +41,19 @@ def remove_packages(copy_id: str) -> None:
     _ask("/remove-packages", 1, copy_id=copy_id)
 
 
+def save_key(name: str, value: str, websites: list[str]) -> None:
+    _ask("/keys/save", 1, name=name, value=value, websites=websites)
+
+
+def list_keys() -> dict[str, list[str]]:
+    """Each saved name with its websites. Nothing gives a value back."""
+    return _ask("/keys/list", 1)
+
+
+def remove_key(name: str) -> None:
+    _ask("/keys/remove", 1, name=name)
+
+
 def as_text(
 result: "Result") -> str:
     code = "" if result["exit_code"] is None else f" (exit code {result['exit_code']})"
