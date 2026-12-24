@@ -99,3 +99,24 @@ The AI settings (piece 8), the library room with its characters, phones, dark mo
 
 - Automatic, offline: `/events` sends each step once and in order, carries on from the last one, and sends a question that added no step; the trust check; Approve and Allow with something other than what is waiting; no message text in a web address; the headers. The page's logic for joining updates and choosing a tab is kept in plain functions, tested with Node's own test runner.
 - By hand, on the real stack with a scripted AI (0 Groq requests): one task from start to approval using only the page; each kind of question; a restart of the API while the page is open; a message containing `<script>` and `<img onerror>`; notifications on and refused.
+
+## Learned while building
+
+Tried on 2026-12-24 in a real, headless Chrome on the real stack, with a scripted AI (0 Groq requests):
+
+- One task went from start to approval using only the page: a question, a key saved and allowed for one command, a request for changes, a second review, and the two new files in the project. The page contacted only `localhost`, and the key's value was not in the page, the saved steps or any service's log.
+- The API was restarted while a task ran. The page said it was not connected, came back by itself, and showed every step once.
+- A task, a command and an answer containing `<script>` and `<img onerror>` were shown as text, and nothing ran.
+- "Start task" clicked twice in the same moment started one task. An approval naming older work was refused with 409.
+- After a clash, the user's file was unchanged, and the page said that the Coder was fitting its changes around it.
+- Everything needed to start a task and answer a question works with the keyboard.
+
+Changed from the design:
+
+- A tool line says when something failed or did not run ("Edited cli.py: failed"). Without it, the line would claim work that was not done.
+- An address naming a task that does not exist goes to the start. The browser gives up on such a stream, and the page would have said "Not connected" for ever.
+- Moving in the changes counts as reading them, so a question that arrives then shows only the dot.
+
+Not seen: a real Windows pop-up, because headless Chrome shows none. A stand-in recorded that the right ones are asked for.
+
+`POST /tasks`, for plain tasks on `/docs`, still takes its prompt in the address.

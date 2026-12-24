@@ -80,7 +80,26 @@ AI_MESSAGE_TOKENS=6000
 `AI_MESSAGE_TOKENS` is the longest message the Coder sends. Raise it for an AI without Groq's limit of 8000
 tokens a minute, so the Coder can see more of its work at once.
 
-Then open http://localhost:8000/docs to submit a task and check its status.
+Then open http://localhost:8000.
+
+### The page
+
+Start a task, watch the Coder work, answer its questions, and approve what it did. The first time you use a project,
+it asks whether you trust it: the Coder runs its code in a sandbox, and its text goes to your AI.
+
+- **Left:** your tasks, those that need you first. **Middle:** the conversation, with one line for each thing the Coder
+  did; click a line to see its input and result. **Right:** its question, a permission it wants or the finished work,
+  and in a second tab the exact changes.
+- New steps appear within a second. If the connection drops, the page says so, connects again by itself and shows
+  what it missed.
+- "Turn on notifications" tells you when a task needs you, is ready or has failed. It works while the page is open,
+  also in the background.
+- Your files change only when you approve, and only by the changes the page showed you. If the work changed since, or
+  you edited the same lines, nothing is applied.
+- Browsers allow about 6 connections to one address, so keep at most 5 tabs of the page open.
+
+The page is React and TypeScript in `web/`, built when Docker builds the image. Everything it does is also at
+http://localhost:8000/docs, described below.
 
 ### The Coder
 
@@ -120,7 +139,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
   next command has no internet again. If a crash cuts the command off, you are asked again, because it may
   already have done its work: answer `internet` with `"again": true` to repeat it.
 - A command can also use an API key, without the AI seeing it. Save the key on the `/docs` page (`PUT /keys/{name}`)
-  under a name such as `WEATHER_KEY`, with the websites it is for. The Coder asks for it by name, and you allow both
+  or on the page, under a name such as `WEATHER_KEY`, with the websites it is for. The Coder asks for it by name, and you allow both
   at once: `internet` with `"key_name": "WEATHER_KEY"`. The command finds the key in the environment variable
   with that name, reaches only those websites, and cannot change the project's files. `GET /keys` lists names and
   websites, never values.
