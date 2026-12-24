@@ -81,7 +81,31 @@ def refuse_if_busy(copy_id: str):
                                                     "Use the task's own actions.")
 
 
-@app.post("/copies")
+class Folder(BaseModel):
+    folder: str
+
+
+@app.get("/project")
+def project():
+    """The project the app works on, and whether the user said they trust it."""
+    return {"folder": SOURCE, "trusted": is_trusted(SOURCE)}
+
+
+@app.post("/project/trust")
+def trust_project(shown: Folder):
+    """Say that you trust the project: the Coder runs its code in a sandbox, and its text goes to your AI."""
+    if shown.folder != SOURCE:  # PROJECT_DIR changed since the user looked
+        raise HTTPException(status_code=409, detail="The app now works on another folder. Look again.")
+    trust(SOURCE)
+
+
+def refuse_if_not_trusted():
+    if not is_trusted(SOURCE):
+        raise HTTPException(status_code=409, detail="Say that you trust this project first, on the page or with "
+                                                    "POST /project/trust.")
+
+
+@app.post("/copies", dependencies=[Depends(refuse_if_not_trusted)])
 def start_copy():
     """Copy the project so the Coder can work on the copy."""
     return {"id": make_copy(PROJECT, COPIES, SOURCE)}
@@ -166,7 +190,7 @@ class Approval(BaseModel):
     save_point: str | None
 
 
-@app.post("/coder-tasks")
+@app.post("/coder-tasks", dependencies=[Depends(refuse_if_not_trusted)])
 def start_coder_task(task: NewTask):
     """Give the Coder a task. It works in a new copy of the project."""
     copy_id = make_copy(PROJECT, COPIES, SOURCE)

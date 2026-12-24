@@ -4,6 +4,7 @@ import { startTask, stop } from "./api.ts"
 import { Conversation } from "./Conversation.tsx"
 import { Keys } from "./Keys.tsx"
 import { useLive } from "./live.ts"
+import { Trust } from "./Trust.tsx"
 import { Panel } from "./Panel.tsx"
 import { TaskList } from "./TaskList.tsx"
 import type { Task } from "./types.ts"
@@ -31,7 +32,7 @@ export function App() {
       <TaskList tasks={live.tasks} open={taskId} />
       <div className={wide ? "book wide" : "book"}>
         <main className="page">
-          {place === "new" ? <NewTask connected={live.connected} />
+          {place === "new" ? <><header><h1>New task</h1></header><Trust><NewTask connected={live.connected} /></Trust></>
             : place === "keys" ? <Keys />
             : taskId === null ? <div className="scroll"><p>Choose a task, or start a new one.</p></div>
             : live.task && <>
@@ -64,8 +65,6 @@ function NewTask({ connected }: { connected: boolean }) {
     void run(async () => { location.hash = `${(await startTask(prompt)).id}` })
   }
   return (
-    <>
-      <header><h1>New task</h1></header>
       <form className="scroll" onSubmit={start}>
         <label htmlFor="prompt">What should the Coder do? It works in a copy of your project.</label>
         <textarea id="prompt" rows={8} maxLength={4000} required autoFocus value={prompt}
@@ -75,6 +74,5 @@ function NewTask({ connected }: { connected: boolean }) {
         </div>
         {refusal && <p className="refusal" role="alert">{refusal}</p>}
       </form>
-    </>
   )
 }

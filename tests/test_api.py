@@ -18,6 +18,16 @@ def client(api):
     return TestClient(api.app, base_url="http://localhost:8000")
 
 
+@pytest.fixture(autouse=True)
+def trusted(api, monkeypatch):
+    """The folders the user trusts. The project is one, except where a test empties this."""
+    folders = {"C:/project"}
+    monkeypatch.setattr(api, "SOURCE", "C:/project")
+    monkeypatch.setattr(api, "is_trusted", lambda folder: folder in folders)
+    monkeypatch.setattr(api, "trust", folders.add)
+    return folders
+
+
 def test_copy_changes_and_approve(api, client, monkeypatch):
     monkeypatch.setattr(api, "make_copy", lambda project, copies, source: "ab12cd34")
     monkeypatch.setattr(api, "show_changes", lambda copies, copy_id: f"changes in {copy_id}")
@@ -266,3 +276,28 @@ def test_the_page_runs_only_its_own_scripts(api, client, monkeypatch):
     monkeypatch.setattr(api.sandbox_client, "list_keys", dict)
     assert "default-src 'self'" in client.get("/keys").headers["content-security-policy"]
     assert "default-src" not in client.get("/docs").headers["content-security-policy"]  # its scripts are elsewhere
+
+
+@pytest.mark.parametrize("path, body", [("/copies", None), ("/coder-tasks", {"prompt": "Fix it"})])
+def test_nothing_is_copied_before_the_project_is_trusted(api, client, monkeypatch, trusted, path, body):
+    trusted.clear()
+    monkeypatch.setattr(api, "make_copy", lambda *args: pytest.fail("it was copied"))
+    answer = client.post(path, json=body)
+    assert answer.status_code == 409
+    assert answer.json() == {"detail": "Say that you trust this project first, on the page or with POST /project/trust."}
+
+
+def test_trusting_another_folder_than_was_shown_is_refused(client, trusted):
+    trusted.clear()
+    assert client.post("/project/trust", json={"folder": "C:/other"}).status_code == 409
+    assert trusted == set()
+
+
+def test_trust_is_asked_once(api, client, monkeypatch, trusted):
+    trusted.clear()
+    monkeypatch.setattr(api, "make_copy", lambda *args: "ab12cd34")
+    monkeypatch.setattr(api, "add_coder_task", lambda prompt, copy_id: 7)
+    assert client.get("/project").json() == {"folder": "C:/project", "trusted": False}
+    assert client.post("/project/trust", json={"folder": "C:/project"}).status_code == 200
+    assert client.get("/project").json() == {"folder": "C:/project", "trusted": True}
+    assert client.post("/coder-tasks", json={"prompt": "Fix it"}).status_code == 200

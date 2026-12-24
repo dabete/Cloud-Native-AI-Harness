@@ -38,6 +38,13 @@ export async function isGone(id: number): Promise<boolean> {
   }
 }
 
+export type Project = { folder: string; trusted: boolean }
+
+export async function getProject(): Promise<Project> {
+  return (await request("GET", "/project")).json()
+}
+export const trustProject = (folder: string) => request("POST", "/project/trust", { folder })
+
 export async function startTask(prompt: string): Promise<{ id: number }> {
   return (await request("POST", "/coder-tasks", { prompt })).json()
 }

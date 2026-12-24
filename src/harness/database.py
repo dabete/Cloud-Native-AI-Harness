@@ -102,6 +102,12 @@ def create_tables():
                     ADD COLUMN IF NOT EXISTS crashes_from integer NOT NULL DEFAULT 0
             """)
             cur.execute("ALTER TABLE steps ADD COLUMN IF NOT EXISTS finish_reason text")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS trusted_projects (
+                    folder text PRIMARY KEY,
+                    trusted_at timestamptz NOT NULL DEFAULT now()
+                )
+            """)
             # Tasks from before pausing existed ended as done; they are paused ones. Nothing new ends like this.
             cur.execute("""
                 UPDATE tasks SET status = 'waiting' FROM coder_tasks
@@ -112,6 +118,16 @@ def create_tables():
                 UPDATE coder_tasks SET ask = jsonb_build_object('kind', 'paused', 'reason', outcome)
                 FROM tasks WHERE tasks.id = task_id AND status = 'waiting' AND ask IS NULL
             """)
+
+
+def is_trusted(folder):
+    with psycopg.connect(DB_URL) as conn:
+        return conn.execute("SELECT 1 FROM trusted_projects WHERE folder = %s", (folder,)).fetchone() is not None
+
+
+def trust(folder):
+    with psycopg.connect(DB_URL) as conn:
+        conn.execute("INSERT INTO trusted_projects (folder) VALUES (%s) ON CONFLICT DO NOTHING", (folder,))
 
 
 # is connecting to the database each time the most efficient solution out there?
