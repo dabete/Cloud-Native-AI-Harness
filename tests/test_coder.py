@@ -14,7 +14,7 @@ import harness.test_runs as test_runs
 from harness.database import LostTask
 from harness.logger import Logger
 from harness.model_client import AILimitReached, Reply
-from harness.python_project import SandboxError, SandboxUnavailable
+from harness.python_project import SandboxBusy, SandboxError, SandboxUnavailable
 
 ID = "ab12cd34"
 REAL_EXECUTE = coder.CoderTools.execute
@@ -59,6 +59,7 @@ class World:
                      "base": None, "packages": None, "since_step": 0, "crashes_from": 0}
         self.relocks, self.stop_after = [], None
         self.ran, self.permissions, self.asked_again = [], 0, False
+        self.keys, self.keys_used, self.busy = {}, [], 0
         self.pickup, self.points, self.crash_at = 0, 0, None
         self.saved_files = {"start": self.files()}
         self.logger = Logger(tmp_path / "run.jsonl")
@@ -77,6 +78,7 @@ class World:
             coder.sandbox_client: {"stop": self.point(lambda copy_id: self.calls.append("stop")),
                                    "set_up": self.point(lambda copy_id, relock=False: (
                                        self.relocks.append(relock), self.set_up())[1]),
+                                   "list_keys": lambda: self.keys,
                                    "run_command": self.point(self.run_command)},
             test_runs: {"run_command": self.point(self.run_command)},
             coder.db: {"get_coder_task": lambda task_id: dict(self.task),
@@ -146,8 +148,13 @@ class World:
         entries = sorted(listed.read_text().split()) if listed.exists() else ["pytest"]
         return {"entries": entries, "digest": " ".join(entries)}
 
-    def run_command(self, copy_id, command, internet=False):
+    def run_command(self, copy_id, command, internet=False, key=None):
+        if key and self.busy:
+            self.busy -= 1
+            raise SandboxBusy("Another command with a key is running.")
         self.ran.append((command, internet))
+        if key:
+            self.keys_used.append((command, key))
         if command.startswith("pytest"):
             (self.copy / "leftover.txt").write_text("x")
             return self.tests()
@@ -357,7 +364,7 @@ def test_tool_errors_are_text(world, call):
 
 def test_long_command_output_is_cut(world, monkeypatch):
     w = world([asks_for_tools(tool_call("1", "run_command", {"command": "x"})), answers("Done")])
-    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet: {
+    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet, key: {
         "passed": True, "exit_code": 0, "output": "START" + "x" * 20_000 + "END"})
     content = w.finish().messages[1]["content"]
     assert "START" in content and content.endswith("END") and len(content) < 6_200
@@ -525,8 +532,8 @@ def allow_internet(w):
         task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
 
 
-def online(call_id, command="fetch", reason="To read the docs"):
-    return tool_call(call_id, "run_with_internet", {"command": command, "reason": reason})
+def online(call_id, command="fetch", reason="To read the docs", **key):
+    return tool_call(call_id, "run_with_internet", {"command": command, "reason": reason, **key})
 
 
 def ask(call_id, question="Percent or amount?"):
@@ -713,7 +720,7 @@ def test_internet_needs_installed_packages(world, monkeypatch):
 
 def online_only(w, monkeypatch, action):
     """Replace what an allowed command does; other commands stay as they are."""
-    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet=False: (
+    monkeypatch.setattr(coder.sandbox_client, "run_command", lambda copy_id, command, internet=False, key=None: (
         action() if internet else w.run_command(copy_id, command)))
 
 
@@ -837,3 +844,92 @@ def test_users_own_packages_are_not_asked_about_after_a_clash(world, monkeypatch
         task.change(status="pending", base="user", before=None, crashes_from=task.pickups)
     w.finish(until="waiting")
     assert w.task["ask"]["added"] == ["six"]
+
+
+WITH_KEY = [asks_for_tools(online("2", key="WEATHER_KEY"), edit("1", "a - b", "a + b")),
+            asks_for_tools(online("3", "next")), answers("Done")]
+ASKED_KEY = {**ASKED, "key": "WEATHER_KEY", "websites": ["api.weather.com"], "warning": coder.KEY_WARNING}
+
+
+@pytest.fixture
+def keyed(world, monkeypatch):
+    monkeypatch.setattr(coder.time, "sleep", lambda seconds: None)
+
+    def make(script=WITH_KEY, **options):
+        w = world(script, **options)
+        w.keys = {"WEATHER_KEY": ["api.weather.com"]}
+        return w
+    return make
+
+
+def test_key_is_asked_for_and_used_once(keyed):
+    w = keyed()
+    w.finish(until="waiting")
+    assert without_id(w.task["ask"]) == ASKED_KEY and w.keys_used == []
+    w.finish(actions=[allow_internet, allow_internet])
+    assert w.keys_used == [("fetch", "WEATHER_KEY")]
+    assert ("fetch", True) in w.ran and ("next", True) in w.ran
+
+
+def test_unsaved_key_can_be_asked_for(keyed):
+    w = keyed()
+    w.keys = {}
+    w.finish(until="waiting")
+    assert without_id(w.task["ask"]) == {**ASKED_KEY, "websites": [],
+                                         "warning": f"{coder.NOT_SAVED} {coder.KEY_WARNING}"}
+
+
+def test_bad_key_name_is_an_error(keyed):
+    w = keyed([asks_for_tools(online("1", key="my key")), answers("Done")])
+    assert w.finish().messages[1]["content"].startswith("Error: A key's name has only capital letters")
+
+
+def test_coder_is_told_the_saved_keys(keyed):
+    w = keyed([answers("Done")])
+    w.finish()
+    assert "Saved keys: WEATHER_KEY (api.weather.com)" in w.requests[0][0]["content"]
+
+
+def test_cut_off_keeps_the_key(keyed, monkeypatch):
+    w = keyed()
+    online_only(w, monkeypatch, refuse_service)
+    w.finish(actions=[allow_internet], until="waiting")
+    assert without_id(w.task["ask"]) == {**ASKED_KEY, "cut_off": True,
+                                         "warning": f"{coder.CUT_OFF} {coder.KEY_WARNING}"}
+
+
+def test_busy_sandbox_is_tried_again(keyed):
+    w = keyed()
+    w.busy = 2
+    result = w.finish(actions=[allow_internet, allow_internet])
+    assert w.busy == 0 and w.keys_used == [("fetch", "WEATHER_KEY")] and w.permissions == 2
+    assert result.messages[2]["content"] == "Passed (exit code 0)\n\nmade it"
+
+
+def test_stop_while_the_sandbox_is_busy(keyed, monkeypatch):
+    w = keyed()
+    w.busy = 100
+    w.finish(until="waiting")
+    monkeypatch.setattr(coder.time, "sleep", lambda seconds: w.task.update(stop=True))
+    w.finish(actions=[allow_internet], until="waiting")
+    assert w.task["ask"] == {"kind": "paused", "reason": "You stopped it"} and w.keys_used == []
+
+
+def test_a_crash_anywhere_never_uses_a_key_twice(keyed):
+    script = [WITH_KEY[0], answers("Done")]
+    actions = [allow_internet, allow_internet]  # the second is needed only when the user is asked again
+
+    def run(name, crash_at=None):
+        w = keyed(script, name=name)
+        w.busy = 1
+        return w, w.finish(crash_at=crash_at, actions=actions)
+
+    first, expected = run("no-crash")
+    assert (first.permissions, len(first.keys_used), first.asked_again) == (1, 1, False)
+    asked_again = 0
+    for point in range(1, first.points + 1):
+        w, result = run(f"crash{point}", point)
+        assert result == expected, point
+        assert len(w.keys_used) <= w.permissions == 1 + w.asked_again, point
+        asked_again += w.asked_again
+    assert asked_again >= 3

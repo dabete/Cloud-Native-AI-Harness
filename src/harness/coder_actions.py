@@ -57,7 +57,8 @@ def _refusal(ask: dict) -> str:
         return "The user did not allow the packages."
     if _may_have_run(ask):
         return f"{CUT_OFF} The user did not allow it to run again."
-    return "The user did not allow this command to use the internet."
+    and_key = f" and the key {ask['key']}" if ask.get("key") else ""
+    return f"The user did not allow this command to use the internet{and_key}."
 
 
 def _carry_on(task, new_budget: bool) -> None:
@@ -157,9 +158,9 @@ def answer_packages(task_id: int, allow: bool, reason: str = "") -> None:
 
 
 def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = False,
-                    ask_id: str = "") -> None:
+                    ask_id: str = "", key: str = "") -> None:
     """To allow, `ask_id` must name the question that waits now, so an old click cannot allow a command the user
-    never saw. A command that was cut off also needs `again`."""
+    never saw. A command that was cut off also needs `again`, and one that uses a key needs that key's name."""
     if reason:
         _check_length(reason)
     with db.locked_task(task_id) as task:
@@ -171,8 +172,15 @@ def answer_internet(task_id: int, allow: bool, reason: str = "", again: bool = F
                          "as ask_id.")
         elif _may_have_run(task.ask) and not again:
             raise NotNow(f"{CUT_OFF} To run it again, allow it with again=true.")
+        elif key != task.ask.get("key", ""):
+            wanted = task.ask.get("key")
+            raise NotNow(f"This command also uses the key {wanted}. To allow both, add key={wanted}." if wanted else
+                         "This command does not use a key.")
         else:
-            task.change(status="pending", ask={**task.ask, "allowed": True}, crashes_from=task.pickups)
+            websites = {"websites": sandbox_client.list_keys().get(key)} if key else {}  # as they are now
+            if key and not websites["websites"]:
+                raise NotNow(f"Save the key {key} first.")
+            task.change(status="pending", ask={**task.ask, **websites, "allowed": True}, crashes_from=task.pickups)
 
 
 def _refuse(task, reason: str) -> None:

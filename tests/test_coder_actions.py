@@ -406,3 +406,40 @@ def test_tasks_from_before_this_piece_can_continue(user):
     actions.carry_on(1)
     user.finish()
     assert user.task["packages"]["ready"] and user.status == "done"
+
+
+KEY = {**INTERNET, "key": "WEATHER_KEY", "websites": ["api.weather.com"], "warning": coder.KEY_WARNING}
+
+
+@pytest.mark.parametrize("key", ["", "OTHER_KEY"])
+def test_key_must_be_named_to_allow_it(user, key):
+    user.keys = {"WEATHER_KEY": ["api.weather.com"], "OTHER_KEY": ["x.com"]}
+    wants_internet(user, "waiting", KEY)
+    with pytest.raises(NotNow, match="also uses the key WEATHER_KEY. To allow both, add key=WEATHER_KEY"):
+        actions.answer_internet(1, True, ask_id="one", key=key)
+    assert user.status == "waiting" and user.task["ask"] == KEY
+    actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+    assert user.status == "pending" and user.task["ask"] == {**KEY, "allowed": True}
+
+
+def test_unsaved_key_cannot_be_allowed(user):
+    wants_internet(user, "waiting", {**KEY, "websites": []})
+    with pytest.raises(NotNow, match="Save the key WEATHER_KEY first"):
+        actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+    assert user.status == "waiting"
+    user.keys = {"WEATHER_KEY": ["api.weather.com"]}
+    actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+    assert user.status == "pending" and user.task["ask"]["websites"] == ["api.weather.com"]
+
+
+def test_naming_a_key_for_a_command_without_one(user):
+    wants_internet(user, "waiting", INTERNET)
+    with pytest.raises(NotNow, match="does not use a key"):
+        actions.answer_internet(1, True, ask_id="one", key="WEATHER_KEY")
+
+
+def test_refused_key_tells_the_coder(user):
+    wants_internet(user, "waiting", KEY)
+    actions.answer_internet(1, False)
+    assert user.messages()[-1]["content"] == (
+        "The user did not allow this command to use the internet and the key WEATHER_KEY.")

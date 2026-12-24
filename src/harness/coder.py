@@ -11,8 +11,9 @@ from .budget_enforcement import Budget
 from .coder_files import CoderFiles
 from .config import Config
 from .conversation import BasicTools, NeedsUser, resume, run_task
+from .keys import check_name
 from .model_client import AILimitReached
-from .python_project import Packages, SandboxError, SandboxUnavailable, package_list
+from .python_project import Packages, SandboxBusy, SandboxError, SandboxUnavailable, package_list
 from .short_messages import fit, tokens
 from .test_runs import TestRun, broke_something, not_tested, run_tests
 
@@ -26,6 +27,8 @@ LONGEST_ASK = 1_000  # characters
 KEPT = ("user_message", "user_answer", "clash")  # steps that are always sent word for word
 USERS = ("user_message", "user_answer")  # after one of these, feedback is counted again
 WARNING = "It can read and send anything in this project copy."
+KEY_WARNING = "It can read this project copy and send it, and the key, to that key's websites."
+NOT_SAVED = "This key is not saved yet. Save it before you allow this."
 CUT_OFF = "This command was cut off and may already have done its work."
 NOTHING_INSTALLED = {"entries": [], "digest": None, "original": None, "ready": False}
 
@@ -37,7 +40,9 @@ You are the Coder. You work in a copy of the user's Python project and change it
 - Add or update tests when behaviour changes. Never delete or weaken a test to make it pass.
 - Run the tests with run_command before you finish: pytest -q
 - Commands have no internet. If one needs a public website, use run_with_internet: the user is asked each time.
-  Put everything you need in one command. It cannot use a key or password, or reach the user's own computer.
+  Put everything you need in one command. It cannot reach the user's own computer.
+  To use a key, give its name: the command finds it in the environment variable with that name. You never see it.
+  A command with a key reaches only that key's websites and cannot change the project's files.
 - If something needs a website and you did not check it, say so in your final answer.
 - If a decision is the user's and would change the result, use ask_user. Write the choices, and the one you
   would pick, inside the question. Do not ask about details you can settle by looking at the project.
@@ -50,12 +55,15 @@ When you are done, answer without calling a tool: say in plain English what you 
 that does not work. Never claim something you did not check."""
 
 
-def _instructions(before: TestRun) -> str:
+def _instructions(before: TestRun, saved_keys: dict[str, list[str]]) -> str:
+    text = INSTRUCTIONS
+    if saved_keys:
+        text += "\n\nSaved keys: " + ", ".join(f"{name} ({', '.join(sites)})" for name, sites in saved_keys.items())
     failing = before["failing"]
     if not failing:
-        return INSTRUCTIONS
+        return text
     names = ", ".join(failing[:20]) + (f" and {len(failing) - 20} more" if len(failing) > 20 else "")
-    return (f"{INSTRUCTIONS}\n\nThese tests already failed before you started: {names}. "
+    return (f"{text}\n\nThese tests already failed before you started: {names}. "
             "Do not make them pass, by changing either the tests or the code they check, unless the task is about "
             "them. Mention them in your final answer instead.")
 
@@ -89,8 +97,9 @@ class CoderTools(BasicTools):
         _schema("ask_for_packages", "Ask the user to allow the packages you added to the project's package list",
                 reason="Why they are needed, at most 1,000 characters"),
         _schema("run_with_internet", "Ask the user to let one command use the internet, and wait for the result",
-                command="The exact command, at most 1,000 characters",
-                reason="Why it needs the internet, at most 1,000 characters"),
+                optional=("key",), command="The exact command, at most 1,000 characters",
+                reason="Why it needs the internet, at most 1,000 characters",
+                key="The name of a saved key the command needs, e.g. WEATHER_KEY"),
     ]
     CHANGE_NOTHING = ("list_files", "search", "read_file", *ASKS)
     OWN = ("run_command", "write_file", *ASKS)
@@ -167,13 +176,18 @@ class CoderTools(BasicTools):
             "digest": now["digest"],
         })
 
-    def run_with_internet(self, command: str, reason: str) -> str:
+    def run_with_internet(self, command: str, reason: str, key: str = "") -> str:
         self._check_ask(command, "command")
         self._check_ask(reason, "reason")
+        wanted = {}
+        if key:
+            check_name(key)
+            wanted = {"key": key, "websites": sandbox_client.list_keys().get(key, [])}
         if not self._packages["ready"]:
             raise ValueError("The project's packages are not installed, so commands cannot run")
         raise NeedsUser({
-            "kind": "internet", "id": _new_id(), "call_id": self._call_id, "command": command, "reason": reason, "warning": WARNING,
+            "kind": "internet", "id": _new_id(), "call_id": self._call_id, "command": command, "reason": reason,
+            **wanted, "warning": _warning(wanted),
             "changed": project_copy.changed_files(COPIES, self._copy_id, self._start, self._latest),
             "ignored_by_git": project_copy.ignored_files(COPIES, self._copy_id),
         })
@@ -215,8 +229,8 @@ class CoderTools(BasicTools):
 
 
 
-def _run(copy_id: str, command: str, internet: bool = False) -> str:
-    text = sandbox_client.as_text(sandbox_client.run_command(copy_id, command, internet=internet))
+def _run(copy_id: str, command: str, internet: bool = False, key: str | None = None) -> str:
+    text = sandbox_client.as_text(sandbox_client.run_command(copy_id, command, internet=internet, key=key))
     cut = len(text) - KEEP_START - KEEP_END
     return text if cut <= 0 else f"{text[:KEEP_START]}\n[... {cut} characters cut ...]\n{text[-KEEP_END:]}"
 
@@ -301,15 +315,21 @@ def _new_id() -> str:
     return secrets.token_hex(4)
 
 
+def _warning(ask: dict) -> str:
+    if not ask.get("key"):
+        return WARNING
+    return KEY_WARNING if ask["websites"] else f"{NOT_SAVED} {KEY_WARNING}"
+
+
 def cut_off(ask: dict) -> dict:
     """The question to ask again, after an allowed command started and nobody knows how far it got."""
     kept = {name: value for name, value in ask.items() if name not in ("allowed", "started")}
-    return {**kept, "id": _new_id(), "cut_off": True, "warning": f"{CUT_OFF} {WARNING}"}
+    return {**kept, "id": _new_id(), "cut_off": True, "warning": f"{CUT_OFF} {_warning(ask)}"}
 
 
 def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str) -> str | None:
     """Run the command the user allowed, at most once. Returns the new save point, or None to ask the user again."""
-    if not ask.get("started"):
+    while not ask.get("started"):
         with db.locked_task(task_id, pickup) as task:
             if task.stop:  # pressed after a worker took the task, but before the command
                 again = ask.get("cut_off")
@@ -318,7 +338,12 @@ def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str
                 return None
             task.change(ask={**ask, "started": True})  # first, so a crash from here on is noticed
         try:
-            text = _run(copy_id, ask["command"], internet=True)
+            text = _run(copy_id, ask["command"], internet=True, key=ask.get("key"))
+        except SandboxBusy:  # another task's command has the turn, and this one did not start
+            with db.locked_task(task_id, pickup) as task:
+                task.change(ask=ask)  # without "started"
+            time.sleep(5)
+            continue
         except SandboxUnavailable:
             text = None
         except SandboxError as error:
@@ -331,6 +356,7 @@ def _run_allowed(task_id: int, pickup: int, copy_id: str, ask: dict, latest: str
                                               "name": "run_with_internet", "content": text}, save_point=latest)
                 task.change(ask=None)
             return latest
+        break
     with db.locked_task(task_id, pickup) as task:
         task.change(status="waiting", ask=cut_off(ask), stop=False)
     return None
@@ -383,7 +409,7 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
     outcome = "out of budget"
     try:
         run_task(
-            [{"role": "system", "content": _instructions(before)}, {"role": "user", "content": prompt}, *saved],
+            [{"role": "system", "content": _instructions(before, sandbox_client.list_keys())}, {"role": "user", "content": prompt}, *saved],
             client,
             Budget(LIMITS),
             logger,
