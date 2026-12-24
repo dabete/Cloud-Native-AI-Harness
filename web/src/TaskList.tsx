@@ -15,7 +15,7 @@ function Tasks({ tasks, open }: { tasks: ListedTask[]; open: number | null }) {
   )
 }
 
-export function TaskList({ tasks, open }: { tasks: ListedTask[]; open: number | null }) {
+export function TaskList({ tasks, open, turnOn }: { tasks: ListedTask[]; open: number | null; turnOn: (() => void) | null }) {
   return (
     <nav className="list" aria-label="Tasks">
       <Bookshelf />
@@ -23,7 +23,10 @@ export function TaskList({ tasks, open }: { tasks: ListedTask[]; open: number | 
       {groups(tasks).map(group => group.name === "Finished"
         ? <details key={group.name}><summary>Finished ({group.tasks.length})</summary><Tasks tasks={group.tasks} open={open} /></details>
         : <section key={group.name}><h2>{group.name}</h2><Tasks tasks={group.tasks} open={open} /></section>)}
-      <a className="task keys-link" href="#keys">Keys</a>
+      <div className="foot">
+        {turnOn && <button className="task" onClick={turnOn}>Turn on notifications</button>}
+        <a className="task" href="#keys" aria-current={location.hash === "#keys" ? "page" : undefined}>Keys</a>
+      </div>
     </nav>
   )
 }

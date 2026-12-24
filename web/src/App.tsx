@@ -5,6 +5,7 @@ import { Conversation } from "./Conversation.tsx"
 import { Keys } from "./Keys.tsx"
 import { useLive } from "./live.ts"
 import { Trust } from "./Trust.tsx"
+import { useNotifications } from "./notify.ts"
 import { Panel } from "./Panel.tsx"
 import { TaskList } from "./TaskList.tsx"
 import type { Task } from "./types.ts"
@@ -24,12 +25,13 @@ export function App() {
   const place = usePlace()
   const taskId = /^\d+$/.test(place) ? Number(place) : null
   const live = useLive(taskId)
+  const turnOn = useNotifications(live.tasks, taskId)
   const [wide, setWide] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})  // kept here, so opening another task loses nothing
   return (
     <div className="room">
       {!live.connected && <p className="strip" role="status">Not connected. Trying again...</p>}
-      <TaskList tasks={live.tasks} open={taskId} />
+      <TaskList tasks={live.tasks} open={taskId} turnOn={turnOn} />
       <div className={wide ? "book wide" : "book"}>
         <main className="page">
           {place === "new" ? <><header><h1>New task</h1></header><Trust><NewTask connected={live.connected} /></Trust></>
