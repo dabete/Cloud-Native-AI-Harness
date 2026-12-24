@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coder page: cozy pixel library</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jersey+15&display=swap">
+<style>
+:root{--side:#20342d;--side2:#2c443b;--sidetext:#dfe9e3;--sidemute:#a3b8ad;--lamp:#f2bd52;--bg:#f5f7f4;--card:#fff;--line:#d6ddd7;--ink:#1c2621;--mute:#56645c;--go:#1f6b4c;--add:#e2f3e6;--del:#fbe5e2;--red:#a5352a}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;font:15px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--lamp);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;padding:10px 18px;background:#fff;border-bottom:1px solid var(--line)}
+.bar div{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bar span{color:var(--mute);margin-right:4px}
+.bar button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 12px}
+.bar button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.app{flex:1;min-height:0;display:grid;grid-template-columns:250px minmax(0,1fr)}
+.app.B{grid-template-columns:230px minmax(0,1fr) minmax(340px,42%)}
+aside{background:var(--side);color:var(--sidetext);padding:16px 12px;overflow:auto;display:flex;flex-direction:column}
+.new{background:var(--lamp);color:#2a1f05;border:0;border-radius:7px;padding:9px;font-weight:600;margin-bottom:12px}
+aside h2{font-size:13px;font-weight:600;margin:14px 8px 4px;color:var(--sidemute)}
+.task{display:block;width:100%;text-align:left;border:0;background:none;border-radius:7px;padding:7px 8px;color:inherit}
+.task.on{background:var(--side2)}
+.task small{display:block;color:var(--sidemute)}
+.task.need::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--lamp);margin-right:7px}
+.foot{margin-top:auto;padding-top:16px}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.head{padding:14px 24px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center}
+.head h1{font-size:19px;margin:0}
+.state{color:var(--mute)}
+.tabs{display:flex;gap:20px;padding:0 24px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;padding:10px 0;border-bottom:3px solid transparent;color:var(--mute)}
+.tabs button[aria-selected=true]{border-color:var(--go);color:var(--ink);font-weight:600}
+.scroll{flex:1;overflow:auto;padding:20px 24px}
+.col{max-width:760px;margin:0 auto}
+.msg{margin:0 0 16px}.msg b{display:block}
+.you{background:#e6eee8;border-radius:9px;padding:10px 14px}
+details{margin:0 0 8px;color:var(--mute)}summary{cursor:pointer}
+code,pre{font-family:Consolas,monospace;font-size:13.5px}
+details pre{background:#fff;border:1px solid var(--line);border-radius:6px;padding:10px;margin:6px 0;overflow:auto}
+.ask{border-top:3px solid var(--lamp);background:#fff;padding:16px 24px}
+.side{border-left:1px solid var(--line);background:#fff;overflow:auto;padding:20px;min-width:0}
+.side .ask{padding:0;border:0}
+.ask h2,.review h2{font-size:16px;margin:0 0 6px}
+.ask p{margin:0 0 10px}
+.cmd{background:var(--ink);color:#f1f5f2;border-radius:6px;padding:10px 12px;margin:0 0 10px;overflow:auto}
+textarea{width:100%;border:1px solid #93a199;border-radius:7px;padding:9px;resize:vertical;display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.row button{border:1px solid #93a199;background:#fff;border-radius:7px;padding:8px 15px}
+.row .go{background:var(--go);border-color:var(--go);color:#fff;font-weight:600}
+.row .bad{color:var(--red);border-color:transparent;margin-left:auto}
+.review section{margin-bottom:18px}
+.diff{border:1px solid var(--line);border-radius:7px;overflow:auto;background:#fff;margin:0 0 10px}
+.diff h3{font-size:13.5px;font-family:Consolas,monospace;margin:0;padding:7px 12px;border-bottom:1px solid var(--line);font-weight:600}
+.diff pre{margin:0;padding:6px 0;min-width:max-content}
+.diff span{display:block;padding:0 12px}.p{background:var(--add)}.m{background:var(--del)}
+.empty{color:var(--mute)}
+@media(max-width:900px){body{height:auto}.app,.app.B{grid-template-columns:1fr}.side{border-left:0;border-top:1px solid var(--line)}}
+.app.wide{grid-template-columns:230px minmax(260px,1fr) minmax(0,64%)}
+.side{padding:0;display:flex;flex-direction:column;overflow:hidden}
+.side .tabs{padding:0 20px;align-items:center;min-height:56px}
+.side .tabs .w{margin-left:auto;font-weight:400}
+.side .body{flex:1;overflow:auto;padding:20px}
+.side .bottom{border-top:1px solid var(--line);padding:6px 20px 16px}
+.dot::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--lamp);margin-right:7px}
+
+/* theme */
+body{--wood:#4a2c1a;--wood2:#64402a;--edge:#2a170c;--sidetext:#f6e6c8;--sidemute:#d9b98c;--lamp:#f5b041;--bg:#ecd6ad;--card:#f8ecd2;--line:#b98f5e;--ink:#33200f;--mute:#694a2d;--go:#47683a;--add:#d5dfae;--del:#efc3a4;--red:#8c2f24;--you:#dfbf8b;--room:#2f1b10;background:var(--room)}
+body.sun{--wood:#8a5a35;--wood2:#744828;--edge:#4f2f19;--sidetext:#fff4dc;--sidemute:#fbe3bb;--bg:#f6e8cb;--card:#fffaec;--line:#cda778;--you:#ecd5a8;--room:#b98a5c}
+h1,h2,aside h2,.new,.row button,.tabs button,.state{font-family:"Jersey 15","Segoe UI",sans-serif;letter-spacing:.01em}
+h1,h2,.new,.row .go,.tabs button[aria-selected=true]{font-weight:400}.head h1{font-size:29px;line-height:1.1}.ask h2,.review h2{font-size:25px;line-height:1.15}aside h2{font-size:20px}.tabs button,.row button,.new,.state{font-size:20px;line-height:1.2}.ask{background:none}
+.app,.app.B{gap:10px;padding:10px}
+aside,main,.side{border:0;box-shadow:0 -4px 0 var(--edge),0 4px 0 var(--edge),-4px 0 0 var(--edge),4px 0 0 var(--edge);margin:4px}
+aside{background:var(--wood);padding:0 12px 14px}
+main{background:var(--bg)}.side{background:var(--card)}
+.shelf{display:block;flex:none;width:calc(100% + 24px);margin:0 -12px 14px;image-rendering:pixelated}
+.task,.you,.new,.cmd,.diff,textarea,details pre,.row button{border-radius:0}
+aside h2{font-weight:400;border-bottom:3px solid var(--wood2);margin:14px 0 4px;padding:0 8px 2px}.task.on{background:var(--edge)}body.sun .task.on{background:#5a361d}
+.task.need::before,.dot::before{border-radius:0;box-shadow:0 -2px 0 #ffe1a0}
+.new,.row button{border:0;margin:3px;box-shadow:0 -3px 0 var(--edge),0 3px 0 var(--edge),-3px 0 0 var(--edge),3px 0 0 var(--edge),inset 0 -4px 0 rgba(42,23,12,.22);background:var(--card)}
+.new{background:var(--lamp);color:#33200f;margin-bottom:14px}
+.new:hover,.row button:hover{filter:brightness(1.07)}.new:active,.row button:active{transform:translateY(2px)}
+.row{gap:14px}.row .go{background:var(--go);color:#fff8e6}.row .bad{box-shadow:none;background:none}
+.you{background:var(--you)}
+.head,.tabs{border-bottom:3px solid var(--line)}.tabs button[aria-selected=true]{border-color:var(--lamp);box-shadow:inset 0 -2px 0 var(--edge)}
+.side .bottom{border-top:3px solid var(--line)}
+.diff,textarea,details pre{background:var(--card);border:2px solid var(--line)}textarea{background:#fffaf0;border-color:var(--mute)}
+.diff h3{border-bottom:2px solid var(--line)}.cmd{background:var(--edge);color:#fbe9c6}
+::placeholder{color:var(--mute);opacity:1}
+.bar{border-bottom:4px solid var(--edge)}
+
+/* open book */
+body{--page:#f3e2be;--under1:#dcc08f;--under2:#c19a66;--cover:#7a3327;--fold1:#e8d2a6;--fold2:#d8bb88;--fold3:#b88f5c}
+body.sun{--page:#fbf0d9;--under1:#e6cfa2;--under2:#cba673;--cover:#96463a;--fold1:#f1e0bd;--fold2:#e2c898;--fold3:#c39c68}
+.app,.app.B,.app.wide{grid-template-columns:240px minmax(0,1fr);gap:14px}
+.book{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0;margin:4px;padding:10px 18px 18px;background:var(--cover);box-shadow:0 -4px 0 var(--edge),0 4px 0 var(--edge),-4px 0 0 var(--edge),4px 0 0 var(--edge),inset 0 4px 0 rgba(255,220,170,.18)}
+.wide .book{grid-template-columns:minmax(260px,36%) minmax(0,1fr)}
+.book main,.book .side{margin:0;background-color:var(--page)}
+.book main{box-shadow:-4px 4px 0 var(--under1),-8px 8px 0 var(--under2);background-image:linear-gradient(to left,var(--fold3) 0 3px,var(--fold2) 3px 9px,var(--fold1) 9px 18px,transparent 18px)}
+.book .side{box-shadow:4px 4px 0 var(--under1),8px 8px 0 var(--under2);background-image:linear-gradient(to right,var(--edge) 0 2px,var(--fold3) 2px 5px,var(--fold2) 5px 11px,var(--fold1) 11px 20px,transparent 20px)}
+.book .head,.book .side .tabs{height:62px;padding-top:0;padding-bottom:0;margin:0 20px;border-bottom:3px solid var(--line)}
+.head h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.state{white-space:nowrap}.book .head{padding:0 4px}.book .head .row{margin:0}
+.book .side .tabs{padding:0 4px;margin-left:28px}.book .side .tabs button{height:62px}
+.book .side .body{padding:20px 24px 20px 32px}.book main .scroll{padding-right:32px}
+.book .side .bottom{margin:0 20px 0 28px;padding:6px 4px 16px}
+.diff,details pre{background:#fff7e4}
+*{scrollbar-color:var(--line) transparent;scrollbar-width:thin}
+@media(max-width:900px){.app,.app.B,.app.wide,.book,.wide .book{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div><span>Light</span><button data-choice="lamplight">Lamplit evening</button><button data-choice="sun">Afternoon sun</button></div>
+  <div id="moments"><span>Moment</span>
+    <button data-m="working">Working</button>
+    <button data-m="question">A question</button>
+    <button data-m="internet">Internet and a key</button>
+    <button data-m="review">Ready to review</button></div>
+</div>
+<div class="app" id="app"></div>
+<script>
+let L='B',M='question',tab='ask',wide=false;
+const title='Add a forecast command';
+const stateText={working:'Working',question:'Needs you',internet:'Needs you',review:'Ready to review'};
+let light='lamplight';
+const shelf=(()=>{const c=['#8c3b2e','#47683a','#d29a3a','#35506b','#6d3f5b','#b8643a','#e3cf9f'];let x=1,i=0,o='<rect width="76" height="28" fill="#24130a"/>';
+ while(x<50){const w=3+(i*5%3),h=14+(i*7%8),k=c[i*3%7];o+=`<rect x="${x}" y="${25-h}" width="${w}" height="${h}" fill="${k}"/><rect x="${x}" y="${28-h}" width="${w}" height="1" fill="#f2d79a"/><rect x="${x}" y="${25-h}" width="1" height="${h}" fill="#fff" opacity=".18"/>`;x+=w+(i%5===4?2:0);i++}
+ o+='<rect x="54" y="6" width="20" height="19" fill="#f5b041" opacity=".16"/><rect x="58" y="4" width="12" height="21" fill="#f5b041" opacity=".16"/><rect x="61" y="7" width="6" height="2" fill="#ffd98a"/><rect x="60" y="9" width="8" height="2" fill="#f5b041"/><rect x="59" y="11" width="10" height="3" fill="#e0912c"/><rect x="63" y="14" width="2" height="8" fill="#b98f5e"/><rect x="61" y="22" width="6" height="3" fill="#8a5a35"/><rect y="25" width="76" height="3" fill="#8a5a35"/><rect y="25" width="76" height="1" fill="#b57c4a"/>';
+ return `<svg class="shelf" viewBox="0 0 76 28" shape-rendering="crispEdges" aria-hidden="true">${o}</svg>`})();
+const list=()=>`<aside>${shelf}
+ <button class="new">New task</button>
+ <h2>Needs you</h2>${M==='question'||M==='internet'?'<button class="task need on">Add a forecast command</button>':'<button class="task need">Rename the config file<small>Wants a package</small></button>'}
+ <h2>Working</h2>${M==='working'?'<button class="task on">Add a forecast command</button>':''}<button class="task">Fix the rounding bug<small>Running the tests</small></button>
+ <h2>Ready to review</h2>${M==='review'?'<button class="task on">Add a forecast command</button>':''}<button class="task">Tidy the README</button>
+ <h2>Failed</h2><button class="task">Speed up the import</button>
+ <details class="foot" style="color:inherit"><summary>Finished (6)</summary></details></aside>`;
+const talk=()=>`<div class="col">
+ <div class="msg you"><b>You</b>Add a command that prints tomorrow's forecast for a city.</div>
+ <details><summary>Read cli.py and 3 other files</summary><pre>cli.py, weather.py, cities.py, tests/test_cli.py</pre></details>
+ <div class="msg"><b>Coder</b>The project already has a list of cities, so I'll reuse it for the new command.</div>
+ <details><summary>Edited cli.py</summary><pre>+ forecast = commands.add_parser("forecast")</pre></details>
+ <details><summary>Ran pytest: 14 passed</summary><pre>14 passed in 0.82s</pre></details>
+ ${M==='question'?'<div class="msg"><b>Coder</b>Asked you a question.</div>':`<details><summary>Asked a question. You answered: Suggest the closest name.</summary><pre>Should an unknown city stop with an error, or suggest the closest name?</pre></details><details><summary>Edited cli.py and added fetch.py</summary><pre>+ difflib.get_close_matches(city, CITIES, n=1)</pre></details>`}
+ ${M==='internet'?'<div class="msg"><b>Coder</b>Asked to use the internet and a key.</div>':''}
+ ${M==='review'?'<div class="msg"><b>Coder</b>The forecast command works and suggests the closest name for an unknown city.</div>':''}</div>`;
+const ask=()=>M==='question'?`<div class="ask"><div class="col"><h2>The Coder has a question</h2><p>Should an unknown city stop with an error, or suggest the closest name?</p>
+ <textarea rows="2" aria-label="Your answer" placeholder="Type your answer"></textarea>
+ <div class="row"><button class="go">Send answer</button><button class="bad">Discard task</button></div></div></div>`
+:`<div class="ask"><div class="col"><h2>Allow one command to use the internet and a key?</h2><pre class="cmd">python fetch.py</pre>
+ <p><b>Why:</b> Check that the forecast API returns what the code expects.</p>
+ <p><b>Key:</b> WEATHER_KEY, which works only with api.weather.com</p>
+ <p>It can read this project copy and send it, and the key, to that website. The Coder has changed cli.py and fetch.py.</p>
+ <div class="row"><button class="go">Allow once with WEATHER_KEY</button><button>Refuse</button><button>Write to the Coder</button><button class="bad">Discard task</button></div></div></div>`;
+const diff=`<div class="diff"><h3>cli.py</h3><pre><span>  commands = parser.add_subparsers()</span><span class="p">+ forecast = commands.add_parser("forecast")</span><span class="p">+ forecast.add_argument("city")</span><span class="m">- raise SystemExit("Unknown city")</span><span class="p">+ suggest_closest(city)</span></pre></div>
+ <div class="diff"><h3>fetch.py (new)</h3><pre><span class="p">+ def tomorrow(city):</span><span class="p">+     return get(f"/forecast/{city}")</span></pre></div>`;
+const actions=`<div class="row"><button class="go">Approve</button><button>Ask for changes</button><button class="bad">Discard</button></div>`;
+const summary=`<div class="review"><section><h2>Summary</h2>The forecast command works and suggests the closest name for an unknown city.</section><section><h2>Tests</h2>16 passed, none failed. 2 new since the start.</section><section><h2>Changes</h2>2 files: cli.py and fetch.py</section></div>`;
+const head=()=>`<div class="head"><h1>${title}</h1><span class="state">${stateText[M]}</span>${M==='working'?'<div class="row" style="margin:0"><button>Stop</button></div>':''}</div>`;
+function draw(){
+ document.body.className=light==='sun'?'sun':'';
+ document.querySelectorAll('[data-choice]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.choice===light));
+ const first={question:'Question',internet:'Permission',review:'Review'}[M];
+ if(!first)tab='work';
+ const app=document.getElementById('app');app.className='app B'+(wide?' wide':'');
+ const t=(id,name,dot)=>`<button role="tab" data-t="${id}" class="${dot?'dot':''}" aria-selected="${tab===id}">${name}</button>`;
+ app.innerHTML=list()+`<div class="book"><main>${head()}<div class="scroll">${talk()}</div></main><div class="side">
+  <div class="tabs" role="tablist">${first?t('ask',first,M!=='review'):''}${t('work',M==='review'?'Changes':'Changes so far')}<button class="w" data-w="1">${wide?'Narrower':'Wider'}</button></div>
+  <div class="body">${tab==='work'?`<div class="review">${diff}</div>`:M==='review'?summary:ask()}</div>${M==='review'?`<div class="bottom">${actions}</div>`:''}</div></div>`;
+ document.querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===M));
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.choice){light=b.dataset.choice}else if(b.dataset.m){M=b.dataset.m;tab='ask'}else if(b.dataset.t){tab=b.dataset.t}else if(b.dataset.w){wide=!wide}else return;
+ draw()});
+draw();
+</script>
+</body>
+</html>

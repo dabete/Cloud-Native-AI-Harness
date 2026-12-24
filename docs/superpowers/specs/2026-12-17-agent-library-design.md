@@ -118,10 +118,15 @@ The only way out is a small proxy that refuses private addresses. An allowed com
 └───────────────────────┴───────────────────────────────────────────┘
 ```
 
+- It is built with React and TypeScript. (Chosen by the user on 2026-12-24.)
+- Questions, permissions and reviews open in a tab beside the conversation, not under it as drawn above, and the changes so far have a tab of their own. Details: `2026-12-24-web-page-design.md`. (Chosen by the user on 2026-12-24.)
+- It already follows the pixel-art cozy library theme; the room and characters come in the library stage. (Chosen by the user on 2026-12-24.)
 - A working task shows a Stop button.
 - The first time a project is used, the page asks whether the user trusts it. This adds to the sandbox's protections and replaces none of them. (Chosen by the user on 2026-12-20.)
 - A finished task shows the summary, test results and exact changes, with Approve, Ask for changes and Discard.
 - The app pushes updates to the page with Server-Sent Events. After a dropped connection, the page says which saved step it saw last and receives everything after it.
+- To find changes, the API reads the database every second while a page is open. (Chosen by the user on 2026-12-24.)
+- When a task needs the user, is ready to review or has failed, the browser tab shows it and a desktop notification appears, if the user turned notifications on. They work only while the page is open. (Chosen by the user on 2026-12-24.)
 
 ### Leaving room for teams
 
