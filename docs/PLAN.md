@@ -124,7 +124,7 @@ One command with internet can use a key you have named. The AI never sees the ke
 
 ## 7. The web page (`feat/web-page`)
 
-Do all of that from a page that updates live.
+Do all of that from a page that updates live. Design: `superpowers/specs/2026-12-24-web-page-design.md`. Plan: `superpowers/plans/2026-12-24-web-page.md`
 
 - [x] **7.1 Agree the design.** Done when the design is marked approved by the user.
 - [ ] **7.2 The task list.** Done when tasks appear under Needs you, Working and Ready to review, and a new one can be started.
