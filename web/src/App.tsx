@@ -7,6 +7,7 @@ import { useLive } from "./live.ts"
 import { Trust } from "./Trust.tsx"
 import { useNotifications } from "./notify.ts"
 import { Panel } from "./Panel.tsx"
+import { NeedsAI, Settings } from "./Settings.tsx"
 import { TaskList } from "./TaskList.tsx"
 import type { Task } from "./types.ts"
 
@@ -41,9 +42,10 @@ export function App() {
       <TaskList tasks={live.tasks} open={taskId} turnOn={turnOn} />
       <div className={wide ? "book wide" : "book"}>
         <main className="page">
-          {place === "new" ? <><header><h1>New task</h1></header><Trust><NewTask connected={live.connected} prompt={prompt} busy={starting.busy} refusal={starting.refusal} start={start}
-                       setPrompt={text => setDrafts(all => ({ ...all, new: text }))} /></Trust></>
+          {place === "new" ? <><header><h1>New task</h1></header><Trust><NeedsAI><NewTask connected={live.connected} prompt={prompt} busy={starting.busy} refusal={starting.refusal} start={start}
+                       setPrompt={text => setDrafts(all => ({ ...all, new: text }))} /></NeedsAI></Trust></>
             : place === "keys" ? <Keys />
+            : place === "settings" ? <Settings />
             : taskId === null ? <div className="scroll"><p>Choose a task, or start a new one.</p></div>
             : live.task && <>
                 <header><h1 title={live.task.prompt}>{live.task.prompt}</h1><span className="state">{live.task.state}</span>

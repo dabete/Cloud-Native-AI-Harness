@@ -27,6 +27,7 @@ export function TaskList({ tasks, open, turnOn }: { tasks: ListedTask[]; open: n
       <div className="foot">
         {turnOn && <button className="plaque" onClick={turnOn}><Icon name="bell" />Turn on notifications</button>}
         <a className="button plaque" href="#keys" aria-current={location.hash === "#keys" ? "page" : undefined}><Icon name="key" />Keys</a>
+        <a className="button plaque" href="#settings" aria-current={location.hash === "#settings" ? "page" : undefined}><Icon name="gear" />Settings</a>
       </div>
     </nav>
   )

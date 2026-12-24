@@ -1,5 +1,6 @@
 // Every request the page makes. What the user writes always goes in the body: addresses end up in the server's log.
-import type { Internet, Packages } from "./types.ts"
+import type { Form } from "./settings.ts"
+import type { AISettings, Internet, Packages } from "./types.ts"
 
 /** The app said no, or did not answer. The message is shown to the user as it is. */
 export class Refusal extends Error {}
@@ -69,6 +70,21 @@ export async function listKeys(): Promise<Record<string, string[]>> {
 export const saveKey = (name: string, value: string, websites: string) =>
   request("PUT", `/keys/${encodeURIComponent(name)}`, { value, websites: websites.split(/[\s,]+/).filter(Boolean) })
 export const removeKey = (name: string) => request("DELETE", `/keys/${encodeURIComponent(name)}`)
+
+const typed = (form: Form) => ({
+  address: form.address, key: form.key, no_key: form.noKey, model: form.model, message_tokens: Number(form.messageTokens),
+})
+
+export async function getAISettings(): Promise<AISettings> {
+  return (await request("GET", "/ai-settings")).json()
+}
+export async function saveAISettings(form: Form): Promise<AISettings> {
+  return (await request("PUT", "/ai-settings", typed(form))).json()
+}
+/** Tries what is in the form, without saving it. */
+export async function testAISettings(form: Form): Promise<{ works: boolean; text: string }> {
+  return (await request("POST", "/ai-settings/test", typed(form))).json()
+}
 
 export type Changes = { diff: string; savePoint: string | null }
 

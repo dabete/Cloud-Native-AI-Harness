@@ -115,6 +115,10 @@ pre { margin: 6px 0; padding: 10px; max-height: 320px; overflow: auto; backgroun
 .keys { list-style: none; margin: 0 0 20px; }
 .keys li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 8px 0; border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
 .fields label { margin-bottom: 12px; }
+.fields small { display: block; min-height: 1.4em; }
+.fields .tick { display: flex; align-items: center; gap: 9px; }
+.tick input { width: 20px; height: 20px; }
+[role="status"] { min-height: 1.4em; margin-top: 12px; }
 dialog { max-width: 420px; padding: 20px; border: 4px solid var(--edge); background: var(--page); color: var(--ink); }
 dialog::backdrop { background: rgb(42 23 12 / .6); }
 dialog h2 { font-size: 25px; margin-bottom: 6px; }

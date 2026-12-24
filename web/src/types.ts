@@ -35,3 +35,17 @@ export type Task = {
   tests: { before: TestRun | null; after: TestRun | null; now_passing: string[] }
   save_point: string | null
 }
+
+export type Tested = { works: boolean; text: string; at: string }
+
+/** The key itself is never sent, only whether there is one. */
+export type AISettings = {
+  set_up: boolean
+  address: string | null
+  model: string | null
+  message_tokens: number | null
+  has_key: boolean
+  tested: Tested | null
+  problem: string | null
+  paused_tasks: number
+}
