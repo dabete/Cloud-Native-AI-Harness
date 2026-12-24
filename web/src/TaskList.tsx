@@ -23,6 +23,7 @@ export function TaskList({ tasks, open }: { tasks: ListedTask[]; open: number | 
       {groups(tasks).map(group => group.name === "Finished"
         ? <details key={group.name}><summary>Finished ({group.tasks.length})</summary><Tasks tasks={group.tasks} open={open} /></details>
         : <section key={group.name}><h2>{group.name}</h2><Tasks tasks={group.tasks} open={open} /></section>)}
+      <a className="task keys-link" href="#keys">Keys</a>
     </nav>
   )
 }

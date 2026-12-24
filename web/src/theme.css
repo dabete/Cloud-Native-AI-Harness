@@ -48,7 +48,8 @@ code, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13.5px
 .list { background: var(--wood); color: var(--on-wood); padding: 0 12px 14px; overflow: auto; display: flex; flex-direction: column; }
 .list h2 { font-size: 20px; color: var(--on-wood-quiet); border-bottom: 3px solid var(--wood-light); margin: 14px 0 4px; padding: 0 8px 2px; }
 .list ul { list-style: none; }
-.list details { margin-top: auto; padding-top: 16px; }
+.list details { margin-top: 16px; }
+.keys-link { margin-top: auto; }
 .list summary { cursor: pointer; padding: 4px 8px; }
 .task { display: block; padding: 7px 8px; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task:hover { background: var(--wood-light); }
@@ -88,6 +89,23 @@ code, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13.5px
 .did { margin-bottom: 8px; color: var(--ink-quiet); overflow-wrap: anywhere; }
 .did summary { cursor: pointer; }
 pre { margin: 6px 0; padding: 10px; max-height: 320px; overflow: auto; background: var(--page-bright); border: 2px solid var(--line); color: var(--ink); }
+
+/* the right page */
+.tabs button { display: flex; align-items: center; height: 62px; margin: 0; padding: 0 2px; background: none; box-shadow: none; color: var(--ink-quiet); border-bottom: 4px solid transparent; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--lamp); }
+.tabs button:active:enabled { transform: none; }
+.tabs .needs-you::before { box-shadow: 0 -2px 0 var(--lamp-light), 0 0 0 1px var(--ink-quiet); }
+.scroll > p, .scroll form > p { margin-bottom: 10px; }
+.words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.command { background: var(--edge); color: var(--on-wood); border: 0; margin-bottom: 10px; }
+.names { margin: 0 0 10px 20px; overflow-wrap: anywhere; }
+.missing { margin-top: 14px; padding: 12px; background: var(--note); }
+.keys { list-style: none; margin: 0 0 20px; }
+.keys li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 8px 0; border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
+.fields label { margin-bottom: 12px; }
+dialog { max-width: 420px; padding: 20px; border: 4px solid var(--edge); background: var(--page); color: var(--ink); }
+dialog::backdrop { background: rgb(42 23 12 / .6); }
+dialog h2 { font-size: 25px; margin-bottom: 6px; }
 
 /* controls */
 button, .button { display: inline-block; border: 0; margin: 3px; padding: 8px 15px; font-size: 20px; color: var(--ink); background: var(--page-bright); cursor: pointer; text-align: center; text-decoration: none;

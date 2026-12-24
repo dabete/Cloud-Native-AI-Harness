@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { useAction } from "./action.ts"
-import { startTask } from "./api.ts"
+import { startTask, stop } from "./api.ts"
 import { Conversation } from "./Conversation.tsx"
+import { Keys } from "./Keys.tsx"
 import { useLive } from "./live.ts"
+import { Panel } from "./Panel.tsx"
 import { TaskList } from "./TaskList.tsx"
+import type { Task } from "./types.ts"
 
 /** What is open is in the address, such as #7 or #new, so reloading and the Back button work. */
 function usePlace(): string {
@@ -20,6 +23,7 @@ export function App() {
   const place = usePlace()
   const taskId = /^\d+$/.test(place) ? Number(place) : null
   const live = useLive(taskId)
+  const [drafts, setDrafts] = useState<Record<string, string>>({})  // kept here, so opening another task loses nothing
   return (
     <div className="room">
       {!live.connected && <p className="strip" role="status">Not connected. Trying again...</p>}
@@ -27,16 +31,28 @@ export function App() {
       <div className="book">
         <main className="page">
           {place === "new" ? <NewTask connected={live.connected} />
+            : place === "keys" ? <Keys />
             : taskId === null ? <div className="scroll"><p>Choose a task, or start a new one.</p></div>
             : live.task && <>
-                <header><h1 title={live.task.prompt}>{live.task.prompt}</h1><span className="state">{live.task.state}</span></header>
+                <header><h1 title={live.task.prompt}>{live.task.prompt}</h1><span className="state">{live.task.state}</span>
+                  <Stop task={live.task} connected={live.connected} /></header>
                 <Conversation key={taskId} task={live.task} steps={live.steps} />
               </>}
         </main>
-        <section className="page" aria-label="Details" />
+        <section className="page" aria-label="Details">
+          {live.task && <Panel key={live.task.id} task={live.task} steps={live.steps.length} connected={live.connected}
+                               drafts={drafts} setDraft={(name, text) => setDrafts(all => ({ ...all, [name]: text }))} />}
+        </section>
       </div>
     </div>
   )
+}
+
+function Stop({ task, connected }: { task: Task; connected: boolean }) {
+  const { busy, refusal, run } = useAction()
+  if (!task.can.includes("stop")) return null
+  return <button disabled={busy || !connected || task.stopping} title={refusal || "It finishes the step it is on, then waits for you"}
+                 onClick={() => void run(() => stop(task.id))}>{task.stopping ? "Stopping..." : "Stop"}</button>
 }
 
 function NewTask({ connected }: { connected: boolean }) {
@@ -44,7 +60,7 @@ function NewTask({ connected }: { connected: boolean }) {
   const { busy, refusal, run } = useAction()
   function start(event: FormEvent) {
     event.preventDefault()
-    void run(async () => { location.hash = String((await startTask(prompt)).id) })
+    void run(async () => { location.hash = `${(await startTask(prompt)).id}` })
   }
   return (
     <>

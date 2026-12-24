@@ -1,4 +1,5 @@
 // Every request the page makes. What the user writes always goes in the body: addresses end up in the server's log.
+import type { Internet, Packages } from "./types.ts"
 
 /** The app said no, or did not answer. The message is shown to the user as it is. */
 export class Refusal extends Error {}
@@ -40,3 +41,24 @@ export async function isGone(id: number): Promise<boolean> {
 export async function startTask(prompt: string): Promise<{ id: number }> {
   return (await request("POST", "/coder-tasks", { prompt })).json()
 }
+
+const act = (id: number, action: string, body: object = {}) => request("POST", `/coder-tasks/${id}/${action}`, body)
+
+export const write = (id: number, text: string) => act(id, "write", { text })
+export const stop = (id: number) => act(id, "stop")
+export const carryOn = (id: number) => act(id, "continue")
+export const discard = (id: number) => act(id, "discard")
+
+// These name exactly what the user was shown, so the app can refuse if it has become something else.
+export const answerPackages = (id: number, ask: Packages, allow: boolean, reason = "") =>
+  act(id, "packages", { allow, reason, digest: ask.digest })
+export const answerInternet = (id: number, ask: Internet, allow: boolean, reason = "") =>
+  act(id, "internet", { allow, reason, ask_id: ask.id, key_name: ask.key ?? "", again: ask.cut_off ?? false })
+
+/** Key names and the websites each works with. The app never gives a value back. */
+export async function listKeys(): Promise<Record<string, string[]>> {
+  return (await request("GET", "/keys")).json()
+}
+export const saveKey = (name: string, value: string, websites: string) =>
+  request("PUT", `/keys/${encodeURIComponent(name)}`, { value, websites: websites.split(/[\s,]+/).filter(Boolean) })
+export const removeKey = (name: string) => request("DELETE", `/keys/${encodeURIComponent(name)}`)

@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 7.5**
+**Next: 7.6**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -130,7 +130,7 @@ Do all of that from a page that updates live. Design: `superpowers/specs/2026-12
 - [x] **7.2 The task list.** Done when tasks appear under Needs you, Working and Ready to review, and a new one can be started.
 - [x] **7.3 The conversation.** Done when opening a task shows what you and the Coder said and did, and text containing HTML is shown as text.
 - [x] **7.4 Live updates.** Done when new steps appear without reloading, and after a dropped connection none is missing or shown twice.
-- [ ] **7.5 Answer and stop.** Done when questions, packages, internet and keys can be answered from the page, and a working task has a Stop button.
+- [x] **7.5 Answer and stop.** Done when questions, packages, internet and keys can be answered from the page, and a working task has a Stop button.
 - [ ] **7.6 Review.** Done when a finished task shows its summary, test results and exact changes, with Approve, Ask for changes and Discard.
 - [ ] **7.7 The trust question.** Done when the first use of a project asks whether you trust it, and later uses do not.
 - [ ] **7.8 Try it and finish.** Done when a task went from start to approval using only the page, the README describes it, and the branch is merged.
