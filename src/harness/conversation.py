@@ -1,11 +1,13 @@
+import os
 from uuid import uuid4
 
 from .tools import *
 from .tool_definitions import *
+from .ai_settings import bring_in, saved
 from .config import Config
 from .budget_enforcement import Budget
 from .database import *
-from .model_client import ModelClient, client_from_env
+from .model_client import ModelClient, OpenAICompatibleClient
 from .logger import Logger
 from .logger import LogKind
 
@@ -201,8 +203,13 @@ def main():
     config = Config(25, 10, 120.0, 2000)
     budget = Budget(config)
     logger = Logger("logs/run.jsonl")
-    client = client_from_env()
     create_tables()
+    with locked_ai_settings() as row:
+        bring_in(row, os.environ)
+    settings = saved(row)
+    if settings is None:
+        raise SystemExit(row["env_problem"] or "No AI is set up yet: add AI_API_KEY to the .env file.")
+    client = OpenAICompatibleClient(settings)
 
     # outer loop asks questions
     while True:

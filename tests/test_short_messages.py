@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from harness import ai_settings
 from harness.short_messages import fit, tokens
 
 HEAD = [{"role": "system", "content": "rules"}, {"role": "user", "content": "the task"}]
@@ -132,14 +133,16 @@ def test_kept_size_counts_the_words_and_their_question():
         tokens(messages[1]) + tokens(messages[4]) + tokens(messages[2]["tool_calls"][1]))
 
 
-def test_full_allowance_still_fits():
+@pytest.mark.parametrize("size", [ai_settings.FEWEST, 6_000, 50_000])
+def test_full_allowance_still_fits(size):
     import harness.coder as coder
     from harness.short_messages import kept_size
-    limit = coder.MESSAGE_TOKENS - tokens(coder.CoderTools.schemas)
-    messages = [{"role": "system", "content": coder.INSTRUCTIONS}, {"role": "user", "content": "p" * 3400},
-                *exchange(1, 3000), {"role": "user", "content": "u" * 3400}, *exchange(2, 9000)]
+    limit = size - tokens(coder.CoderTools.schemas)
+    words = size * 3400 // 6_000
+    messages = [{"role": "system", "content": coder.INSTRUCTIONS}, {"role": "user", "content": "p" * words},
+                *exchange(1, 3000), {"role": "user", "content": "u" * words}, *exchange(2, 9000)]
     kept = frozenset({1, 4})
-    assert kept_size(messages, kept) <= coder.MESSAGE_TOKENS * 2 // 5
+    assert kept_size(messages, kept) <= size * 2 // 5
     sent = fit(messages, limit, kept=kept)
     check_valid(sent)
     assert tokens(sent) <= limit and messages[4] in sent and len(sent[-1]["content"]) >= 300

@@ -5,8 +5,9 @@ import pytest
 from openai import BadRequestError, OpenAI, RateLimitError
 from openai.types.chat import ChatCompletionMessage
 
+from harness.ai_settings import AISettings
 import harness.model_client as model_client
-from harness.model_client import OpenAICompatibleClient, ai_settings
+from harness.model_client import OpenAICompatibleClient
 
 
 def completion(message, usage=SimpleNamespace(total_tokens=10)):
@@ -28,7 +29,7 @@ def make_client(*outcomes):
             raise outcome
         return outcome
 
-    client = OpenAICompatibleClient("http://test/v1", "key", "some-model")
+    client = OpenAICompatibleClient(AISettings("http://test/v1", "key", "some-model"))
     client._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return client
 
@@ -63,7 +64,7 @@ def test_incomplete_reply_is_completed():
         {"id": "", "type": "function", "function": {"name": "add", "arguments": ""}},
     ]}}], "usage": {"total_tokens": None}}
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json=body))
-    client = OpenAICompatibleClient("http://test/v1", "key", "some-model")
+    client = OpenAICompatibleClient(AISettings("http://test/v1", "key", "some-model"))
     client._client = OpenAI(base_url="http://test/v1", api_key="key", http_client=httpx.Client(transport=transport))
     reply = client.ask([], [])
     calls = reply.message["tool_calls"]
@@ -84,32 +85,6 @@ def test_other_bad_requests_are_not_retried():
     client = make_client(api_error(BadRequestError, 400, "invalid model"), completion({"content": "ok"}))
     with pytest.raises(BadRequestError):
         client.ask([], [])
-
-
-def test_existing_groq_env_still_works():
-    assert ai_settings({"GROQ_API_KEY": "g"}) == ("https://api.groq.com/openai/v1", "g", "openai/gpt-oss-20b")
-
-
-def test_groq_key_is_never_sent_to_another_address():
-    env = {"GROQ_API_KEY": "g", "AI_BASE_URL": "http://localhost:11434/v1", "AI_MODEL": "some-model"}
-    assert ai_settings(env) == ("http://localhost:11434/v1", "not-needed", "some-model")
-
-
-@pytest.mark.parametrize("env, missing", [
-    ({}, "AI_API_KEY"),
-    ({"AI_BASE_URL": "http://localhost:11434/v1"}, "AI_MODEL"),
-])
-def test_missing_settings_are_named(env, missing):
-    with pytest.raises(ValueError, match=missing):
-        ai_settings(env)
-
-
-def test_empty_values_count_as_missing():
-    # Docker Compose passes unset variables as empty strings
-    env = {"AI_BASE_URL": "", "AI_API_KEY": "", "AI_MODEL": "", "GROQ_API_KEY": "g"}
-    assert ai_settings(env) == ("https://api.groq.com/openai/v1", "g", "openai/gpt-oss-20b")
-    with pytest.raises(ValueError, match="AI_MODEL"):
-        ai_settings({"AI_BASE_URL": "http://localhost:11434/v1", "AI_MODEL": ""})
 
 
 def rate_limited(wait):

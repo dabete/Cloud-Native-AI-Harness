@@ -1,12 +1,13 @@
 """The Coder: takes a task from a fresh copy to tested changes, and carries on after a crash."""
 import json
-import os
 import secrets
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import database as db
 from . import project_copy, sandbox_client
+from .ai_settings import DEFAULT_MESSAGE_TOKENS
 from .budget_enforcement import Budget
 from .coder_files import CoderFiles
 from .config import Config
@@ -19,7 +20,6 @@ from .test_runs import TestRun, broke_something, not_tested, run_tests
 
 COPIES = Path("/copies")
 LIMITS = Config(max_llm_calls=25, max_tool_calls=100, max_seconds=1800.0, max_tokens=100_000)
-MESSAGE_TOKENS = int(os.environ.get("AI_MESSAGE_TOKENS") or 6000)  # Groq's free tier refuses more than 8000
 MAX_FEEDBACK = 2
 KEEP_START, KEEP_END = 1_500, 4_500  # characters of a command's output
 ASKS = ("ask_user", "ask_for_packages", "run_with_internet")
@@ -105,17 +105,18 @@ class CoderTools(BasicTools):
     OWN = ("run_command", "write_file", *ASKS)
 
     def __init__(self, task_id: int, pickup: int, copy_id: str, before: TestRun, start: str, latest: str,
-                 packages: dict, kept: frozenset[int] = frozenset()):
+                 packages: dict, message_tokens: int, kept: frozenset[int] = frozenset()):
         self._task_id, self._pickup, self._copy_id = task_id, pickup, copy_id
         self._before, self._latest, self._packages, self._kept = before, latest, packages, kept
         self._start = start
+        self._message_tokens = message_tokens
         self._files = CoderFiles(COPIES, copy_id)
         self._may_have_changed = False
         self._call_id = self._first_ask = None
         self.finished = self.was_stopped = False
 
     def messages_to_send(self, messages: list[dict]) -> list[dict]:
-        return fit(messages, MESSAGE_TOKENS - tokens(self.schemas), self._kept)
+        return fit(messages, self._message_tokens - tokens(self.schemas), self._kept)
 
     def in_order(self, calls: list[dict]) -> list[dict]:
         """Questions last, so the other tools have run while the user is away. Only the first is asked."""
@@ -390,7 +391,13 @@ def put_back(task_id: int, pickup: int) -> None:
         project_copy.restore(COPIES, copy_id, db.last_save_point(task_id) or project_copy.base(COPIES, copy_id))
 
 
-def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> None:
+def budget_for(message_tokens: int) -> Config:
+    """With larger messages, the same number of requests uses more tokens."""
+    return replace(LIMITS, max_tokens=max(LIMITS.max_tokens,
+                                          LIMITS.max_tokens * message_tokens // DEFAULT_MESSAGE_TOKENS))
+
+
+def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger, message_tokens: int) -> None:
     task = db.get_coder_task(task_id)
     copy_id = task["copy_id"]
     _stop_old_command(copy_id)  # a crashed worker's command may still be changing files
@@ -413,13 +420,13 @@ def run_coder_task(task_id: int, prompt: str, pickup: int, client, logger) -> No
 
     (saved, last_step_number, last_reply) = resume(task_id)
     kept = frozenset({1} | {i + 2 for i, kind in enumerate(db.step_kinds(task_id)) if kind in KEPT})
-    toolset = CoderTools(task_id, pickup, copy_id, before, start, latest, packages, kept)
+    toolset = CoderTools(task_id, pickup, copy_id, before, start, latest, packages, message_tokens, kept)
     outcome = "out of budget"
     try:
         run_task(
             [{"role": "system", "content": _instructions(before, sandbox_client.list_keys())}, {"role": "user", "content": prompt}, *saved],
             client,
-            Budget(LIMITS),
+            Budget(budget_for(message_tokens)),
             logger,
             task_id,
             start_step=last_step_number,

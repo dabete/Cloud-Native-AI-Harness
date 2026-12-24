@@ -14,6 +14,7 @@ import harness.test_runs as test_runs
 from harness.database import LostTask
 from harness.logger import Logger
 from harness.model_client import AILimitReached, Reply
+from harness.short_messages import tokens
 from harness.python_project import SandboxBusy, SandboxError, SandboxUnavailable
 
 ID = "ab12cd34"
@@ -63,6 +64,7 @@ class World:
         self.pickup, self.points, self.crash_at = 0, 0, None
         self.saved_files = {"start": self.files()}
         self.logger = Logger(tmp_path / "run.jsonl")
+        self.message_tokens = 6_000
 
         monkeypatch.setattr(coder, "COPIES", tmp_path)
         monkeypatch.setattr(coder_files, "project_files", lambda copies, copy_id: sorted(self.files()))
@@ -227,7 +229,7 @@ class World:
 
     def work(self):
         self.pickup += 1
-        coder.run_coder_task(1, "Make it add.", self.pickup, self, self.logger)
+        coder.run_coder_task(1, "Make it add.", self.pickup, self, self.logger, self.message_tokens)
 
     def finish(self, crash_at=None, actions=(), until="done"):
         """Run the worker, and play the user whenever it waits, until the task is `until`."""
@@ -360,6 +362,24 @@ def test_out_of_budget_and_ai_limit_pause(world, monkeypatch, last, outcome):
 def test_tool_errors_are_text(world, call):
     result = world([asks_for_tools(call), answers("Done")]).finish()
     assert result.messages[1]["content"].startswith("Error:")
+
+
+def test_token_budget_grows_with_the_message_size():
+    assert [coder.budget_for(size).max_tokens for size in (4_000, 6_000, 50_000)] == [100_000, 100_000, 833_333]
+    assert coder.budget_for(50_000).max_llm_calls == 25
+
+
+@pytest.mark.parametrize("size, room_for_all", [(4_000, False), (12_000, True)])
+def test_message_size_limits_what_is_sent(world, size, room_for_all):
+    reads = [asks_for_tools(tool_call(str(n), "read_file", {"name": "app.py"})) for n in range(4)]
+    w = world([*reads, answers("Done")])
+    (w.copy / "app.py").write_bytes(b"x" * 99 + b"\n" + b"y" * 5_000)
+    w.saved_files = {name: w.files() for name in w.saved_files}
+    w.message_tokens = size
+    w.finish()
+    assert tokens(w.requests[-1]) + tokens(coder.CoderTools.schemas) <= size
+    results = [m["content"] for m in w.requests[-1] if m["role"] == "tool"]
+    assert (len(results) == 4 and all("y" * 5_000 in text for text in results)) == room_for_all
 
 
 def test_long_command_output_is_cut(world, monkeypatch):

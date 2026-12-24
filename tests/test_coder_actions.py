@@ -54,6 +54,8 @@ RUN = {
 def user_fakes(w, monkeypatch):
     """Fakes for approving and discarding. The copy's "git" remembers whether it was approved."""
     w.approved, w.clash, w.removed = False, False, []
+    w.ai = {"message_tokens": 6000}
+    monkeypatch.setattr(actions.db, "read_ai_settings", lambda: w.ai)
 
     def approve(project, copies, copy_id, source, base=None, work=None):
         w.maybe_crash()
@@ -147,8 +149,8 @@ def test_stop_while_queued_pauses_at_once(user):
     assert user.status == "running" and user.task["stop"]
 
 
-def test_words_allowance(user, monkeypatch):
-    monkeypatch.setattr(actions, "MESSAGE_TOKENS", 3000)  # an allowance of 1,200 tokens
+def test_words_allowance(user):
+    user.ai.update(message_tokens=3000)  # an allowance of 1,200 tokens
     user.finish()
     put(user, "done")
     with pytest.raises(NotNow, match="start a new task"):

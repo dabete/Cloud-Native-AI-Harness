@@ -1,13 +1,14 @@
 import threading
 import os
 import time
+from .ai_settings import AISettings, bring_in, saved
 from .budget_enforcement import Budget
 from .coder import put_back, run_coder_task
 from .config import Config
 from .conversation import run_task, resume
 from .database import *
 from .logger import Logger
-from .model_client import client_from_env
+from .model_client import OpenAICompatibleClient
 
 
 MAX_PICKUPS = 5
@@ -18,7 +19,16 @@ def heartbeat_loop(task_id, pickup, stop):
         heartbeat(task_id, pickup)
 
 
-def run_claimed(task, client, budget, logger, durable):
+def next_task() -> tuple[tuple, AISettings] | None:
+    """A task, with the AI to use until this worker lets it go."""
+    if saved(read_ai_settings()) is None:
+        return None  # the user has not set up an AI yet
+    task = claim_task()
+    # read again: the user may have saved others just before this task was taken
+    return task and (task, saved(read_ai_settings()))
+
+
+def run_claimed(task, client, budget, logger, durable, message_tokens):
     (task_id, prompt, pickup) = task
     print(f"Running task {task_id}")
 
@@ -36,7 +46,7 @@ def run_claimed(task, client, budget, logger, durable):
 
             raise RuntimeError(f"This task stopped a worker {MAX_PICKUPS} times, so it was not tried again.")
         if is_coder:
-            run_coder_task(task_id, prompt, pickup, client, logger)
+            run_coder_task(task_id, prompt, pickup, client, logger, message_tokens)
             return
         # a new task has no saved steps, so this is a fresh start; a reaped task carries on
         if not durable:
@@ -83,8 +93,11 @@ def main():
     durable = os.environ.get("DURABLE", "1") != "0"
     budget = Budget(config)
     logger = Logger("logs/run.jsonl")
-    client = client_from_env()
     create_tables()
+    with locked_ai_settings() as row:
+        bring_in(row, os.environ)
+    if row["env_problem"]:
+        print(row["env_problem"])
 
     while True:
         # reap tasks
@@ -92,12 +105,13 @@ def main():
         if reaped:
             print(f"Put {reaped} stuck task(s) back to pending")
 
-        task = claim_task()
-        if task is None:
+        taken = next_task()
+        if taken is None:
             time.sleep(1)
             continue
 
-        run_claimed(task, client, budget, logger, durable)
+        task, settings = taken
+        run_claimed(task, OpenAICompatibleClient(settings), budget, logger, durable, settings.message_tokens)
 
 
 if __name__ == "__main__":

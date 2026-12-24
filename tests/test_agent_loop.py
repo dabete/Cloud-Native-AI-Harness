@@ -293,7 +293,22 @@ def statuses(monkeypatch):
 
 
 def run_claimed(pickup):
-    worker.run_claimed((1, "x", pickup), client=None, budget=None, logger=None, durable=True)
+    worker.run_claimed((1, "x", pickup), client=None, budget=None, logger=None, durable=True, message_tokens=6000)
+
+
+def test_no_task_is_taken_without_an_ai(monkeypatch):
+    monkeypatch.setattr(worker, "read_ai_settings", lambda: {"address": None})
+    monkeypatch.setattr(worker, "claim_task", lambda: pytest.fail("it took a task"))
+    assert worker.next_task() is None
+
+
+def test_each_task_gets_the_settings_of_the_moment_it_is_taken(monkeypatch):
+    row = {"address": "http://old/v1", "key": "", "model": "old", "message_tokens": 6000}
+    monkeypatch.setattr(worker, "read_ai_settings", lambda: dict(row))
+    # the user saves another model just before the task is taken
+    monkeypatch.setattr(worker, "claim_task", lambda: row.update(model="new") or (1, "x", 1))
+    task, settings = worker.next_task()
+    assert task == (1, "x", 1) and settings.model == "new"
 
 
 def test_lost_task_is_not_marked_failed(statuses, monkeypatch):
@@ -310,7 +325,7 @@ def test_coder_tasks_go_to_the_coder(statuses, monkeypatch):
     monkeypatch.setattr(worker, "get_coder_task", lambda task_id: {"copy_id": "ab12cd34", "crashes_from": 0})
     monkeypatch.setattr(worker, "run_coder_task", lambda *args: ran.append(args))
     run_claimed(pickup=1)
-    assert ran == [(1, "x", 1, None, None)] and statuses == []
+    assert ran == [(1, "x", 1, None, None, 6000)] and statuses == []
 
 
 def test_failed_task_keeps_the_reason(statuses, monkeypatch):

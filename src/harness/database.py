@@ -108,6 +108,20 @@ def create_tables():
                     trusted_at timestamptz NOT NULL DEFAULT now()
                 )
             """)
+            # one row, so there is always one to lock
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS ai_settings (
+                    id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+                    address text,
+                    key text,
+                    model text,
+                    message_tokens integer,
+                    env_hash text,
+                    env_problem text,
+                    tested jsonb
+                )
+            """)
+            cur.execute("INSERT INTO ai_settings DEFAULT VALUES ON CONFLICT DO NOTHING")
             # Tasks from before pausing existed ended as done; they are paused ones. Nothing new ends like this.
             cur.execute("""
                 UPDATE tasks SET status = 'waiting' FROM coder_tasks
@@ -118,6 +132,29 @@ def create_tables():
                 UPDATE coder_tasks SET ask = jsonb_build_object('kind', 'paused', 'reason', outcome)
                 FROM tasks WHERE tasks.id = task_id AND status = 'waiting' AND ask IS NULL
             """)
+
+
+AI_COLUMNS = ("address", "key", "model", "message_tokens", "env_hash", "env_problem", "tested")
+
+
+def _ai_settings(conn, lock=""):
+    return dict(zip(AI_COLUMNS, conn.execute(f"SELECT {', '.join(AI_COLUMNS)} FROM ai_settings {lock}").fetchone()))
+
+
+def read_ai_settings() -> dict:
+    """It holds the key: show only what ai_settings.view gives."""
+    with psycopg.connect(DB_URL) as conn:
+        return _ai_settings(conn)
+
+
+@contextmanager
+def locked_ai_settings() -> Iterator[dict]:
+    """The same, locked. What is changed in it is saved at the end of the block, or nothing if it raises."""
+    with psycopg.connect(DB_URL) as conn:
+        row = _ai_settings(conn, "FOR UPDATE")
+        yield row
+        conn.execute(f"UPDATE ai_settings SET {', '.join(name + ' = %s' for name in AI_COLUMNS)}",
+                     [Jsonb(row[name]) if name == "tested" and row[name] else row[name] for name in AI_COLUMNS])
 
 
 def is_trusted(folder):

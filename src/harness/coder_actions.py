@@ -5,7 +5,8 @@ from pathlib import Path
 
 from . import database as db
 from . import project_copy, sandbox_client
-from .coder import COPIES, CUT_OFF, KEPT, MESSAGE_TOKENS, asked_again, cut_off
+from .ai_settings import DEFAULT_MESSAGE_TOKENS
+from .coder import COPIES, CUT_OFF, KEPT, asked_again, cut_off
 from .python_project import SandboxError, package_list
 from .short_messages import kept_size, tokens
 
@@ -94,12 +95,13 @@ def _users_words(task) -> int:
 def write(task_id: int, text: str) -> None:
     """Answer the Coder's question, give new directions, or ask for changes."""
     _check_length(text)
+    message_tokens = db.read_ai_settings()["message_tokens"] or DEFAULT_MESSAGE_TOKENS
     with db.locked_task(task_id) as task:
         _require(task, "write")
         ask = task.ask if task.status == "waiting" else None
         answering = ask is not None and ask["kind"] == "question"
         message = {"role": "user", "content": text}
-        if _users_words(task) + tokens(message) > MESSAGE_TOKENS * 2 // 5 and not (
+        if _users_words(task) + tokens(message) > message_tokens * 2 // 5 and not (
                 answering and len(text) <= SHORT_ANSWER):
             raise NotNow("This task already holds as much of your writing as the AI can read at once. "
                          "Approve or discard it, and start a new task.")
