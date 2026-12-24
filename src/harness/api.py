@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, Field
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import coder_actions, sandbox_client
@@ -20,6 +21,7 @@ from .test_runs import now_passing
 
 PROJECT = Path("/project")
 COPIES = Path("/copies")
+PAGE = Path("web/dist")  # built by the Dockerfile
 SOURCE = os.environ.get("PROJECT_DIR", "")
 
 create_tables()
@@ -38,6 +40,21 @@ async def refuse_other_websites(request: Request, call_next):
 
 
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+@app.middleware("http")  # added last, so it also sees the answers of the checks above
+async def protect_the_page(request: Request, call_next):
+    """No other website may show the app inside its own page, where it could trick the user into clicking Approve.
+    Our page may load only our own files, so text from a task could not run even if it became HTML."""
+    response = await call_next(request)
+    rules = "frame-ancestors 'none'"
+    if not request.url.path.startswith(("/docs", "/redoc")):  # these load their scripts from another website
+        rules += "; default-src 'self'; base-uri 'none'; form-action 'none'"
+    response.headers["Content-Security-Policy"] = rules
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.url.path == "/":
+        response.headers["Cache-Control"] = "no-cache"  # or a new version could be missed
+    return response
 
 
 @app.exception_handler(CopyError)
@@ -290,3 +307,7 @@ def check_task(task_id: int):
         "status": status,
         "steps": build_steps_from_task(task_id),
     }
+
+
+if PAGE.is_dir():  # last, because it answers every address that nothing above does
+    app.mount("/", StaticFiles(directory=PAGE, html=True))

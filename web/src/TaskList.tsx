@@ -1,0 +1,28 @@
+import { Bookshelf } from "./Bookshelf.tsx"
+import { groups } from "./live.ts"
+import type { ListedTask } from "./types.ts"
+
+function Tasks({ tasks, open }: { tasks: ListedTask[]; open: number | null }) {
+  return (
+    <ul>
+      {tasks.map(task => (
+        <li key={task.id}>
+          <a href={`#${task.id}`} className={task.state === "needs you" ? "task needs-you" : "task"}
+             aria-current={task.id === open ? "page" : undefined} title={task.prompt}>{task.prompt}</a>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function TaskList({ tasks, open }: { tasks: ListedTask[]; open: number | null }) {
+  return (
+    <nav className="list" aria-label="Tasks">
+      <Bookshelf />
+      <a className="button new" href="#new">New task</a>
+      {groups(tasks).map(group => group.name === "Finished"
+        ? <details key={group.name}><summary>Finished ({group.tasks.length})</summary><Tasks tasks={group.tasks} open={open} /></details>
+        : <section key={group.name}><h2>{group.name}</h2><Tasks tasks={group.tasks} open={open} /></section>)}
+    </nav>
+  )
+}

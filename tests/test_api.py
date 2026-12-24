@@ -244,3 +244,21 @@ def test_mistakes_do_not_repeat_the_key(client, body):
     assert response.status_code == 422 and SECRET not in response.text
     broken = client.put("/keys/A_KEY", content='{"value": "%s", oops' % SECRET, headers={"content-type": "application/json"})
     assert broken.status_code == 422 and SECRET not in broken.text
+
+
+@pytest.mark.parametrize("path, headers, status", [
+    ("/keys", {}, 200), ("/keys", {"Origin": "https://evil.example"}, 403), ("/keys", {"Host": "evil.example"}, 400),
+    ("/docs", {}, 200)])
+def test_no_other_website_can_show_an_answer_inside_its_own(api, client, monkeypatch, path, headers, status):
+    """Or it could trick the user into clicking Approve."""
+    monkeypatch.setattr(api.sandbox_client, "list_keys", dict)
+    answer = client.get(path, headers=headers)
+    assert answer.status_code == status
+    assert "frame-ancestors 'none'" in answer.headers["content-security-policy"]
+    assert answer.headers["x-frame-options"] == "DENY"
+
+
+def test_the_page_runs_only_its_own_scripts(api, client, monkeypatch):
+    monkeypatch.setattr(api.sandbox_client, "list_keys", dict)
+    assert "default-src 'self'" in client.get("/keys").headers["content-security-policy"]
+    assert "default-src" not in client.get("/docs").headers["content-security-policy"]  # its scripts are elsewhere

@@ -13,3 +13,6 @@ wheels/
 
 # Run logs
 logs/
+
+# The web page
+web/node_modules/

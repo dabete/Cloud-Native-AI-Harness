@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 Until piece 8, the AI is chosen in `.env`.
 
-**Next: 7.2**
+**Next: 7.3**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -127,7 +127,7 @@ One command with internet can use a key you have named. The AI never sees the ke
 Do all of that from a page that updates live. Design: `superpowers/specs/2026-12-24-web-page-design.md`. Plan: `superpowers/plans/2026-12-24-web-page.md`
 
 - [x] **7.1 Agree the design.** Done when the design is marked approved by the user.
-- [ ] **7.2 The task list.** Done when tasks appear under Needs you, Working and Ready to review, and a new one can be started.
+- [x] **7.2 The task list.** Done when tasks appear under Needs you, Working and Ready to review, and a new one can be started.
 - [ ] **7.3 The conversation.** Done when opening a task shows what you and the Coder said and did, and text containing HTML is shown as text.
 - [ ] **7.4 Live updates.** Done when new steps appear without reloading, and after a dropped connection none is missing or shown twice.
 - [ ] **7.5 Answer and stop.** Done when questions, packages, internet and keys can be answered from the page, and a working task has a Stop button.
