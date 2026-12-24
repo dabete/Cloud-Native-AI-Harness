@@ -95,3 +95,14 @@ Two keys in one command, keys for one project only, keys for tests the app runs 
 
 - Automatic, offline: no response or error contains a saved value; hiding, including a key where the output is cut; Allow with a missing, wrong or unsaved key; only the allowed command gets the value; the project is read-only for it; `key-door` refuses unlisted websites, `http://`, other ports and private addresses, and everything when the list is empty; two commands with keys at once; the crash-at-every-point test with a key.
 - By hand, on the real stack, with a scripted AI (0 Groq requests): a real API accepts a test key; an unlisted website does not open, with the proxy, when ignoring it, or by looking up its name; a command that prints the key and tries to save it leaves no trace in the database, the logs of any service or the copy; the next command has no key.
+
+## Learned while building
+
+Tried on the real stack on 2026-12-24 with a scripted AI and a made-up key:
+
+- A command with the key opened its website. Another website, the same one by `http://`, a connection that ignored the proxy, and looking up a name all failed. The names of the other door, the sandbox service, the database and the user's computer did not resolve.
+- It printed the key and tried to write it to `leak.txt` and `.env`. The output said `[TEST_KEY hidden]`, and both writes failed.
+- The next two commands, ordinary and with internet, had no key and could write.
+- Two commands with keys, allowed together, ran one after the other. The second waited about 3 seconds after the first ended, because the worker tries again every 5 seconds.
+- A worker killed during such a command led to a new question 27 seconds later, with the key, its website and the warning.
+- The key's value was not in the database, any service's log, any worker's log file, the copies or the installed packages. A known word was found in each, so the search worked.

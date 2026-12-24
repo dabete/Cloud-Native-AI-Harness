@@ -25,6 +25,9 @@ flowchart LR
     W -->|install packages, or one command you allowed| O[Sandbox with internet]
     O -->|only way out| D[Door<br/>refuses private addresses]
     D --> I((Public<br/>websites))
+    W -->|one command you allowed to use a key| K[Sandbox with a key]
+    K -->|only way out| KD[Key door<br/>opens only that key's websites]
+    KD --> I
 ```
 
 - **Agent loop:** the model either answers or asks for a tool. The worker runs the tool,
@@ -96,7 +99,7 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
 | State | What you can do (`POST /coder-tasks/{id}/...`) |
 |---|---|
 | Working | `stop`: it finishes the tool it is running, then waits |
-| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true&ask_id=...` or `allow=false`, `continue`, `approve` (paused only), `discard` |
+| Needs you | It asked a question, wants packages, wants the internet for one command, or paused. `write` (your answer or new directions), `packages?allow=true` or `false`, `internet?allow=true&ask_id=...` or `allow=false` (add `key=NAME` if it uses a key), `continue`, `approve` (paused only), `discard` |
 | Ready to review | `approve`, `write` (to ask for changes), `discard`. See the changes at `GET /coder-tasks/{id}/changes` |
 | Failed | `write`, `continue`, `discard` |
 | Approved, Discarded | Nothing; the conversation stays |
@@ -113,6 +116,11 @@ Each task shows one state, and `GET /coder-tasks` lists those that need you firs
   request, so an old click cannot allow a later command. That command can read and send anything in the project copy, so read it first. The
   next command has no internet again. If a crash cuts the command off, you are asked again, because it may
   already have done its work: `internet?allow=true&ask_id=...&again=true` repeats it.
+- A command can also use an API key, without the AI seeing it. Save the key on the `/docs` page (`PUT /keys/{name}`)
+  under a name such as `WEATHER_KEY`, with the websites it is for. The Coder asks for it by name, and you allow both
+  at once: `internet?allow=true&ask_id=...&key=WEATHER_KEY`. The command finds the key in the environment variable
+  with that name, reaches only those websites, and cannot change the project's files. `GET /keys` lists names and
+  websites, never values.
 - If you changed the same lines yourself, approving applies nothing. Your files become the copy's starting
   point, the Coder fits its changes around yours, and the task comes back to you to approve again.
 - `discard` deletes the copy and its packages.
@@ -178,8 +186,8 @@ would keep helping.
 
 Starting a sandbox needs the Docker socket (`/var/run/docker.sock`), which gives full control of Docker
 and, through it, of the host machine. Only the small `sandbox` service has it. Workers and the API ask
-that service to do one of four things: set up a copy, run a command in a copy, stop it, or run a Python snippet.
-They send only a copy ID and the command or code. The service chooses the image, folders, limits and
+that service only to set up a copy, run a command in a copy, stop it, remove its packages, run a Python snippet, or
+save, list and remove API keys. To run something they send only a copy ID, the command or code, and a key's name. The service chooses the image, folders, limits and
 network. It has no published port and cannot reach the database.
 
 What limits a sandbox:
@@ -189,9 +197,17 @@ What limits a sandbox:
 - Setup, and a command you allowed, can use the internet only through the `door` service, a small proxy. It refuses
   every address that is not public, so they cannot reach apps on your own computer or home network. Programs that
   ignore the proxy get no connection. This needs Docker 28 or newer. `docker compose logs door` lists the websites.
+- A command with a key goes through its own door, `key-door`, which opens only the websites saved with that key, only
+  by `https://`. One such command runs at a time. Only the sandbox service can read a saved key. It replaces the key
+  in the command's output before anything else sees it, and the project is read-only for that command.
 - Setup runs no code from packages or the project: it installs only ready-built packages, from a clean list the
   service writes. So the packages themselves cannot use its connection.
 
 What it does not cover: the door limits where a command connects, not what it sends, and anything you published on
 the internet from home counts as public. Two sandboxes with internet at the same moment could reach each other. Nor
 does it cover a flaw in the sandbox service itself, in uv or in Docker. Disk space is not limited.
+
+For keys: a command that disguises a key before printing it, for example backwards, gets it past the hiding, and a
+command can misuse a key on its own websites. Some websites share servers with others, and the door cannot see inside
+`https://`, so a command built for it might reach another website on the same servers. Keys are stored unencrypted on
+your computer. Use test keys with low limits.
