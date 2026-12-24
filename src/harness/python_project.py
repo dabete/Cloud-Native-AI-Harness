@@ -33,6 +33,10 @@ class SandboxUnavailable(SandboxError):
     """The sandbox service itself is down or failing, so this says nothing about the project."""
 
 
+class SandboxBusy(SandboxError):
+    """Another command with a key is running. Nothing was started, so asking again later is safe."""
+
+
 def _read(path: Path) -> bytes | None:
     if path.is_symlink():
         raise SandboxError(f"{path.name} is a shortcut (symlink) to another file, so it was not read.")

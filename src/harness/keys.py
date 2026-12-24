@@ -4,6 +4,7 @@ import os
 import re
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -75,6 +76,13 @@ def find_key(name: str) -> tuple[str, list[str]]:
     if key is None:
         raise SandboxError("There is no saved key with that name.")
     return key["value"], key["websites"]
+
+
+def hide(text: str, name: str, value: str) -> str:
+    """The text without the key, as it is or as written in a web address. A key disguised in another way gets through."""
+    for form in sorted({value, quote(value), quote(value, safe="")}, key=len, reverse=True):
+        text = text.replace(form, f"[{name} hidden]")
+    return text
 
 
 def explain_mistake(request: Request, error: RequestValidationError) -> JSONResponse:

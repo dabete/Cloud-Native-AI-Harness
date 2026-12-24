@@ -70,3 +70,9 @@ def test_bad_values_are_refused(store, value):
                                       ["a b.com"], ["x.com\ny.com"], ["x.com\n"], ["localhost"], ["good.com", ""]])
 def test_bad_websites_are_refused(store, websites):
     refused(store, websites=websites)
+
+
+def test_hide_replaces_every_form():
+    text = "a ab+/cd==12 b ab%2B%2Fcd%3D%3D12 c ab%2B/cd%3D%3D12 d ab+/cd==1"
+    assert keys.hide(text, "A_KEY", "ab+/cd==12") == (
+        "a [A_KEY hidden] b [A_KEY hidden] c [A_KEY hidden] d ab+/cd==1")

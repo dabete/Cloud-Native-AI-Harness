@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import harness.sandbox_client as sandbox_client
 import harness.sandbox_service as service
 import harness.tool_definitions as tool_definitions
-from harness.python_project import SandboxError, SandboxUnavailable
+from harness.python_project import SandboxBusy, SandboxError, SandboxUnavailable
 
 # the test client warns about the time limits the real client sets
 pytestmark = pytest.mark.filterwarnings("ignore:You should not use the 'timeout'")
@@ -16,23 +16,25 @@ RESULT = {"passed": True, "exit_code": 0, "output": "ok"}
 @pytest.fixture
 def connected(monkeypatch):
     cleaned = []
-    monkeypatch.setattr(service, "remove_leftovers", lambda: cleaned.append(1))
+    monkeypatch.setattr(service, "remove_leftovers", lambda: cleaned.append("containers"))
+    monkeypatch.setattr(service, "clear_websites", lambda: cleaned.append("websites"))
     with TestClient(service.app, raise_server_exceptions=False) as client:
-        assert cleaned == [1]  # leftovers go when the service starts
+        assert cleaned == ["containers", "websites"]  # what the last run left behind goes when the service starts
         monkeypatch.setattr(sandbox_client, "_http", client)
         yield
 
 
 def test_requests_reach_the_sandbox(connected, monkeypatch):
     monkeypatch.setattr(service, "set_up", lambda copy_id, relock: {**RESULT, "output": f"{copy_id} {relock}"})
-    monkeypatch.setattr(service, "run_command", lambda copy_id, command, internet: {
-        **RESULT, "output": f"{copy_id} {command} {internet}"})
+    monkeypatch.setattr(service, "run_command", lambda copy_id, command, internet, key: {
+        **RESULT, "output": f"{copy_id} {command} {internet} {key}"})
     monkeypatch.setattr(service, "run_python", lambda code: f"ran {code}")
     assert sandbox_client.set_up("ab12cd34") == {**RESULT, "output": "ab12cd34 False"}
     assert sandbox_client.set_up("ab12cd34", relock=True) == {**RESULT, "output": "ab12cd34 True"}
-    assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest False"}
+    assert sandbox_client.run_command("ab12cd34", "pytest") == {**RESULT, "output": "ab12cd34 pytest False None"}
     assert sandbox_client.run_command("ab12cd34", "curl x", internet=True) == {
-        **RESULT, "output": "ab12cd34 curl x True"}
+        **RESULT, "output": "ab12cd34 curl x True None"}
+    assert sandbox_client.run_command("ab12cd34", "x", key="A_KEY") == {**RESULT, "output": "ab12cd34 x False A_KEY"}
     assert tool_definitions.run_python("1") == "ran 1"
 
 
@@ -98,3 +100,12 @@ def test_keys_reach_the_store(connected, monkeypatch, tmp_path):
 def test_mistakes_do_not_repeat_the_key(connected, body):
     response = sandbox_client._http.post("/keys/save", json=body)
     assert response.status_code == 422 and "secret-value" not in response.text
+
+
+def test_busy_comes_back_as_busy(connected, monkeypatch):
+    def busy(*args):
+        raise SandboxBusy("Another command with a key is running.")
+
+    monkeypatch.setattr(service, "run_command", busy)
+    with pytest.raises(SandboxBusy, match="Another command"):
+        sandbox_client.run_command("ab12cd34", "x", key="A_KEY")

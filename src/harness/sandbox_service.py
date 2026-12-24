@@ -8,13 +8,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import keys
-from .python_project import SandboxError
-from .sandbox import Result, remove_leftovers, remove_packages, run_command, run_python, set_up, stop
+from .python_project import SandboxBusy, SandboxError
+from .sandbox import Result, clear_websites, remove_leftovers, remove_packages, run_command, run_python, set_up, stop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     remove_leftovers()
+    clear_websites()
     yield
 
 
@@ -35,6 +36,7 @@ class RunRequest(BaseModel):
     copy_id: str
     command: str
     internet: bool = False
+    key: str | None = None
 
 
 class NameRequest(BaseModel):
@@ -52,7 +54,7 @@ class PythonRequest(BaseModel):
 
 @app.exception_handler(SandboxError)
 def sandbox_error(request: Request, error: SandboxError):
-    return JSONResponse({"detail": str(error)}, status_code=400)
+    return JSONResponse({"detail": str(error)}, status_code=409 if isinstance(error, SandboxBusy) else 400)
 
 
 @app.post("/setup")
@@ -62,7 +64,7 @@ def setup(request: SetupRequest) -> Result:
 
 @app.post("/run")
 def run(request: RunRequest) -> Result:
-    return run_command(request.copy_id, request.command, request.internet)
+    return run_command(request.copy_id, request.command, request.internet, request.key)
 
 
 @app.post("/stop")

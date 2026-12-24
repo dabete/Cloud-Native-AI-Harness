@@ -3,7 +3,7 @@ import pytest
 import requests
 
 import harness.sandbox as sandbox
-from harness.python_project import SandboxError
+from harness.python_project import SandboxBusy, SandboxError
 
 ID = "ab12cd34"
 
@@ -302,3 +302,106 @@ def test_setup_can_leave_the_lock_open(fake, tmp_path, monkeypatch):
         {"requirements.txt": "pytest\n"}, ["true"]))
     sandbox.set_up(ID, relock=True)
     assert seen == [True]
+
+
+SECRET = "sk-Test+Secret/1234=="
+
+
+@pytest.fixture
+def saved_key(monkeypatch, tmp_path):
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "allowed").mkdir()
+    monkeypatch.setattr(sandbox.keys, "KEYS", tmp_path / "keys")
+    monkeypatch.setattr(sandbox, "WEBSITES", tmp_path / "allowed" / "websites")
+    sandbox.keys.save_key("WEATHER_KEY", SECRET, ["api.weather.com", "weather.com"])
+    return tmp_path / "allowed" / "websites"
+
+
+def during(container, action):
+    """Do this while the command runs."""
+    wait = container.wait
+
+    def busy(timeout):
+        action()
+        return wait(timeout)
+
+    container.wait = busy
+
+
+def test_command_with_a_key(ready, saved_key):
+    listed = []
+    during(ready.next, lambda: listed.append(saved_key.read_text()))
+    assert sandbox.run_command(ID, "python x.py", key="WEATHER_KEY")["passed"]
+    [(_, command, options)] = ready.started
+    check_limits(options)
+    assert command == ["sh", "-c", "python x.py"] and options["network_mode"] == "harness_keyed"
+    env = options["environment"]
+    assert env["WEATHER_KEY"] == SECRET
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        assert env[name] == "http://key-door:3128"
+    assert mounts(options) == {"/project": ("harness_copies", ID, True),  # so the key cannot reach a file
+                               "/project/.git": ("harness_copies", f"{ID}/.git", True),
+                               "/env": ("harness_envs", ID, True)}
+    assert listed == ["api.weather.com\nweather.com\n"] and saved_key.read_text() == ""
+
+
+def test_no_other_container_gets_a_key(ready, saved_key):
+    sandbox.run_command(ID, "a", key="WEATHER_KEY")
+    sandbox.run_command(ID, "b")
+    sandbox.run_command(ID, "c", internet=True)
+    sandbox.set_up(ID)
+    sandbox.run_python("1")
+    assert [SECRET in repr(options) for _, _, options in ready.started] == [True, False, False, False, False]
+
+
+def test_every_name_the_sandbox_sets_is_reserved(ready, saved_key):
+    sandbox.run_command(ID, "a", key="WEATHER_KEY")
+    names = {name for name in ready.started[0][2]["environment"] if name.isupper()}
+    assert names - {"WEATHER_KEY"} == sandbox.keys.RESERVED
+
+
+@pytest.mark.parametrize("before", range(4_975, 5_001))
+def test_no_part_of_a_key_survives_a_cut(ready, saved_key, before):
+    ready.next = FakeContainer(0, b"." * before + SECRET.encode() + b"," * 30_000)
+    output = sandbox.run_command(ID, "a", key="WEATHER_KEY")["output"]
+    assert "characters cut" in output
+    assert not [i for i in range(len(SECRET) - 3) if SECRET[i:i + 4] in output]
+
+
+def test_websites_are_cleared_when_it_fails(ready, saved_key, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(ready, "run", lambda *args, **options: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            sandbox.run_command(ID, "a", key="WEATHER_KEY")
+    assert saved_key.read_text() == ""
+    assert sandbox.run_command(ID, "a", key="WEATHER_KEY")["passed"]
+
+
+def test_second_key_command_is_refused_at_once(ready, saved_key, tmp_path):
+    other = "ef56ab78"
+    (tmp_path / "copies" / other / ".git").mkdir(parents=True)
+    (tmp_path / "envs" / other).mkdir()
+    (tmp_path / "envs" / other / "ready").touch()
+    sandbox.keys.save_key("OTHER_KEY", SECRET, ["other.com"])
+
+    def second():
+        with pytest.raises(SandboxBusy):
+            sandbox.run_command(other, "b", key="OTHER_KEY")
+        assert saved_key.read_text() == "api.weather.com\nweather.com\n"
+
+    during(ready.next, second)
+    assert sandbox.run_command(ID, "a", key="WEATHER_KEY")["passed"]
+    assert len(ready.started) == 1
+
+
+def test_unknown_key_starts_nothing(ready, saved_key):
+    with pytest.raises(SandboxError, match="no saved key"):
+        sandbox.run_command(ID, "a", key="OTHER_KEY")
+    assert ready.started == [] and not saved_key.exists()
+
+
+def test_refused_website_is_explained(ready, saved_key):
+    ready.next = FakeContainer(1, b"Tunnel connection failed: 403 Website not saved with this key")
+    assert sandbox.run_command(ID, "a", key="WEATHER_KEY")["output"].endswith(
+        "A command with WEATHER_KEY reaches only api.weather.com, weather.com, and only by https through the proxy. "
+        "This may not be a bug in the code.")

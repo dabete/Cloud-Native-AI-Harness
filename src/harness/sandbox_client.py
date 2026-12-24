@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from .python_project import SandboxError, SandboxUnavailable
+from .python_project import SandboxBusy, SandboxError, SandboxUnavailable
 
 if TYPE_CHECKING:
     from .sandbox import Result
@@ -20,6 +20,8 @@ def _ask(path: str, minutes: int, **body):
         raise SandboxUnavailable("Could not reach the sandbox service. Is it running?") from None
     if response.status_code == 400:
         raise SandboxError(response.json()["detail"])
+    if response.status_code == 409:
+        raise SandboxBusy(response.json()["detail"])
     if response.status_code != 200:
         raise SandboxUnavailable("The sandbox service failed. Its log says why.")
     return response.json()
@@ -29,8 +31,8 @@ def set_up(copy_id: str, relock: bool = False) -> "Result":
     return _ask("/setup", 15, copy_id=copy_id, relock=relock)
 
 
-def run_command(copy_id: str, command: str, internet: bool = False) -> "Result":
-    return _ask("/run", 6, copy_id=copy_id, command=command, internet=internet)
+def run_command(copy_id: str, command: str, internet: bool = False, key: str | None = None) -> "Result":
+    return _ask("/run", 6, copy_id=copy_id, command=command, internet=internet, key=key)
 
 
 def stop(copy_id: str) -> None:

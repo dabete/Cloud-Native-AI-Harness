@@ -11,17 +11,19 @@ import docker
 import requests
 from docker.types import LogConfig, Mount
 
-from . import door
-from .python_project import SandboxError, clean_package_list
+from . import door, keys
+from .python_project import SandboxBusy, SandboxError, clean_package_list
 
 COPIES = Path("/copies")
 ENVS = Path("/envs")  # each copy's installed packages
-# A second stack on the same computer needs its own four names. The defaults match compose.yaml.
+# A second stack on the same computer needs its own five names. The defaults match compose.yaml.
 COPIES_VOLUME = os.environ.get("COPIES_VOLUME", "harness_copies")
 ENVS_VOLUME = os.environ.get("ENVS_VOLUME", "harness_envs")
 FENCED_NETWORK = os.environ.get("FENCED_NETWORK", "harness_fenced")  # the door is its only way out
 
 IMAGE = "ghcr.io/astral-sh/uv:python3.13-trixie"
+KEYED_NETWORK = os.environ.get("KEYED_NETWORK", "harness_keyed")  # key-door is its only way out
+WEBSITES = Path("/allowed/websites")  # what key-door opens, one per line
 LABEL = os.environ.get("SANDBOX_LABEL", "harness.sandbox")
 SETUP_MINUTES = 10
 COMMAND_MINUTES = 5
@@ -30,7 +32,7 @@ KEEP_START, KEEP_END = 5_000, 15_000  # characters of output
 NO_INTERNET = re.compile("Temporary failure in name resolution|Name or service not known|"
                          "No address associated with hostname|Network is unreachable|Could not resolve host|"
                          "Failed to establish a new connection|Could not resolve proxy|CONNECT tunnel failed|"
-                         + "|".join((door.REFUSED, door.UNKNOWN, door.NO_ANSWER)), re.IGNORECASE)
+                         + "|".join((door.REFUSED, door.UNKNOWN, door.NO_ANSWER, door.NOT_LISTED)), re.IGNORECASE)
 OFFLINE_NOTE = ("This sandbox has no internet, so this may not be a bug in the code. "
                 "The Coder can use run_with_internet.")
 ONLINE_NOTE = ("Internet goes through a proxy here. Private addresses, programs that ignore the proxy, and connections "
@@ -44,11 +46,17 @@ UV = {
     "UV_LINK_MODE": "copy",
 }
 
-_proxy, _own = f"http://door:{door.PORT}", "localhost,127.0.0.1"
-PROXY = {"HTTP_PROXY": _proxy, "HTTPS_PROXY": _proxy, "http_proxy": _proxy, "https_proxy": _proxy,
-         "NO_PROXY": _own, "no_proxy": _own}  # programs disagree on upper or lower case
+
+def _proxy(host: str) -> dict[str, str]:
+    proxy, own = f"http://{host}:{door.PORT}", "localhost,127.0.0.1"
+    return {"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy, "http_proxy": proxy, "https_proxy": proxy,
+            "NO_PROXY": own, "no_proxy": own}  # programs disagree on upper or lower case
+
+
+PROXY = _proxy("door")
 
 _starting = threading.Lock()
+_using_a_key = threading.Lock()  # one at a time, or a command could use another's websites
 _current = {}  # container name -> the newest container with that name
 
 
@@ -116,7 +124,8 @@ def _start(client, copy_id: str, command: str, **options):
     return _current[name]
 
 
-def _finish(copy_id: str, container, minutes: int, connection_note: str | None) -> Result:
+def _finish(copy_id: str, container, minutes: int, connection_note: str | None,
+            secret: tuple[str, str] | None = None) -> Result:
     name = f"sandbox-{copy_id}"
     replaced = SandboxError("This was stopped because a newer command was started in the same copy.")
     try:
@@ -125,6 +134,8 @@ def _finish(copy_id: str, container, minutes: int, connection_note: str | None) 
         except TIMEOUTS:
             exit_code = None
         output = container.logs(stdout=True, stderr=True).decode("utf-8", errors="replace")
+        if secret:
+            output = keys.hide(output, *secret)  # before anything is cut, or half a key could be left
         container.reload()
         out_of_memory = container.attrs["State"]["OOMKilled"]
         if _current.get(name) is not container:
@@ -175,9 +186,40 @@ def set_up(copy_id: str, relock: bool = False) -> Result:
     return _finish(copy_id, container, SETUP_MINUTES, None)
 
 
-def run_command(copy_id: str, command: str, internet: bool = False) -> Result:
-    """Run a command in the copy. Its .git and packages are read-only. With internet, only through the door."""
+def clear_websites() -> None:
+    _allow_websites([])
+
+
+def _allow_websites(websites: list[str]) -> None:
+    new = WEBSITES.with_name("websites.new")
+    new.write_text("".join(f"{website}\n" for website in websites), encoding="utf-8")
+    os.replace(new, WEBSITES)
+
+
+def run_command(copy_id: str, command: str, internet: bool = False, key: str | None = None) -> Result:
+    """Run a command in the copy. Its .git and packages are read-only. With internet, only through the door.
+    With a key, only to that key's websites, and all of the project is read-only so the key cannot reach a file."""
     _check_copy(copy_id)
+    if key is None:
+        return _run(copy_id, command, FENCED_NETWORK if internet else "none", PROXY if internet else {},
+                    ONLINE_NOTE if internet else OFFLINE_NOTE)
+    value, websites = keys.find_key(key)
+    if not _using_a_key.acquire(blocking=False):  # never waits: a waiting command could outlive the worker that asked
+        raise SandboxBusy("Another command with a key is running. Try again when it has ended.")
+    try:
+        _allow_websites(websites)
+        return _run(copy_id, command, KEYED_NETWORK, _proxy("key-door"),
+                    f"A command with {key} reaches only {', '.join(websites)}, and only by https through the proxy. "
+                    "This may not be a bug in the code.", (key, value))
+    finally:
+        try:
+            clear_websites()
+        finally:
+            _using_a_key.release()
+
+
+def _run(copy_id: str, command: str, network: str, proxy: dict, note: str,
+         secret: tuple[str, str] | None = None) -> Result:
     client = docker.from_env()
     with _starting:
         if not (ENVS / copy_id / "ready").exists():
@@ -185,25 +227,26 @@ def run_command(copy_id: str, command: str, internet: bool = False) -> Result:
         _remove_old(client, copy_id)
         container = _start(
             client, copy_id, command,
-            network_mode=FENCED_NETWORK if internet else "none",
+            network_mode=network,
             working_dir="/project",
             environment={
                 **UV,
-                **(PROXY if internet else {}),
+                **proxy,
                 "UV_NO_SYNC": "1",
                 "UV_OFFLINE": "1",
                 "PYTHONDONTWRITEBYTECODE": "1",  # __pycache__ could appear as a change to approve
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONPATH": "/project:/project/src",  # the project itself is not installed
                 "PATH": "/env/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                **(dict([secret]) if secret else {}),
             },
             mounts=[
-                _mount("/project", COPIES_VOLUME, copy_id, read_only=False),
+                _mount("/project", COPIES_VOLUME, copy_id, read_only=secret is not None),
                 _mount("/project/.git", COPIES_VOLUME, f"{copy_id}/.git", read_only=True),
                 _mount("/env", ENVS_VOLUME, copy_id, read_only=True),
             ],
         )
-    return _finish(copy_id, container, COMMAND_MINUTES, ONLINE_NOTE if internet else OFFLINE_NOTE)
+    return _finish(copy_id, container, COMMAND_MINUTES, note, secret)
 
 
 def stop(copy_id: str) -> None:
