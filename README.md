@@ -51,7 +51,7 @@ flowchart LR
 docker compose up --build
 ```
 
-Before the first run, create a `.env` file in this folder with the project the app may work on:
+Before the first run, copy `.env.example` to `.env` and set the project the app may work on:
 
 ```
 PROJECT_DIR=C:/path/to/your/project

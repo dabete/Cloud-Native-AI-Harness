@@ -91,6 +91,7 @@ Tried on the real stack on 2026-12-24, in a browser, with a stand-in AI (0 Groq 
 - Three workers started together and brought in `.env` once. Test told apart an AI that works, one without tools, a wrong key and `localhost`.
 - A task asked a question with one model, the user saved another model and key, and the same task finished with those.
 - A task with a wrong key failed with `Incorrect API key provided: [AI key hidden]`, and carried on once the key was right.
+- Groq, asked once with the user's permission by the same check the Test button runs, without the page: `openai/gpt-oss-20b` works and can use tools.
 - A killed worker and a restart kept the page's choice. An edited `.env` then won, with all four settings.
 - The keys were not in any service's log, the steps, the reasons, the copies or the workers' log files. Words known to be there were found, so the search worked.
 - `ai_check.py` is not called `ai_test.py`, because pytest would take it for a test.

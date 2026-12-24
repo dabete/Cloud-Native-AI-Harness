@@ -11,7 +11,7 @@ What we are building and why: `docs/superpowers/specs/2026-12-17-agent-library-d
 
 The AI is chosen under Settings on the page, or in `.env`.
 
-**Next: 8.3**
+**Next: 8.4**
 
 ## 1. Local-only ports (`fix/local-only-ports`)
 
@@ -141,7 +141,7 @@ Choose and test your AI on the settings page. Design: `superpowers/specs/2026-12
 
 - [x] **8.1 Agree the design.** Done when the design is marked approved by the user.
 - [x] **8.2 Save the settings.** Done when address, key, model and message size can be saved on the page, the key is never shown again, the next task uses them without editing `.env`, and a later edit of `.env` wins after a restart.
-- [ ] **8.3 The Test button.** Done when it says clearly whether the AI answers and whether it can use tools, and is tried with one that works, a wrong key and one without tools.
+- [x] **8.3 The Test button.** Done when it says clearly whether the AI answers and whether it can use tools, and is tried with one that works, a wrong key and one without tools.
 - [ ] **8.4 Finish.** Done when the README describes it and the branch is merged.
 
 ## 9. Score the Coder (`test/coder-evals`)
@@ -151,7 +151,7 @@ About 5 small jobs, to rerun after changes and to compare AIs.
 - [ ] **9.1 Agree the jobs.** Done when the user has approved about 5 jobs and how each is checked.
 - [ ] **9.2 Automatic checks.** Done when each check passes on a correct solution and fails on the untouched project.
 - [ ] **9.3 One command runs them.** Done when it prints pass or fail for each job, with requests and tokens used.
-- [ ] **9.4 The first score.** Done when a run with a real AI, agreed with the user first because it uses quota, is recorded in the README.
+- [ ] **9.4 The first score.** Before it, remind the user to set `PROJECT_DIR` in `.env`, as in `.env.example`. Done when a run with a real AI, agreed with the user first because it uses quota, is recorded in the README.
 
 ## After stage A
 
