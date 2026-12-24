@@ -1,7 +1,5 @@
 # Sandbox Service Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Install a copy's packages and run commands in it, such as its tests, with no internet and no way to reach the rest of the computer.
 
 **Architecture:** `python_project.py` turns a project's package files into a clean, safe list. `sandbox.py` starts the containers and is used only by `sandbox_service.py`, a small web service that alone holds the Docker socket. The API and workers call it through `sandbox_client.py`.

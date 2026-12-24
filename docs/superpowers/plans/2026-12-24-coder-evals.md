@@ -1,7 +1,5 @@
 # Coder Evals Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Five small jobs with automatic checks, and one command that gives them to the Coder and prints a score.
 
 **Architecture:** Each job is files on disk: the shop, what the job changes in it, a correct solution and hidden checks. An offline test proves the checks. The score command starts a second stack on a throwaway shop folder and uses only the app's existing API, so `src/harness` does not change.
@@ -107,7 +105,7 @@ def test_a_used_up_ai_limit_is_not_a_fail(): ...      # "not run"
 ```
 
 - [x] **Step 2:** Run `uv run pytest -q tests/test_evals.py`. Expected: the four new tests fail.
-- [x] **Step 3:** Write `score.py` and the compose file, modelled on `.claude/skills/verify-harness/compose.verify.yaml` without its stand-in AI.
+- [x] **Step 3:** Write `score.py` and the compose file, modelled on `verify-harness/compose.verify.yaml` without its stand-in AI.
 - [x] **Step 4:** Run it again. Expected: 17 passed.
 - [x] **Step 5:** Try one job on the real stack with the scripted stand-in AI, which uses no quota: once with replies that solve it (pass) and once with replies that do not (fail).
 - [x] **Step 6:** Run all tests, split as below. Tick 9.3. Commit `test: score the Coder with one command`.

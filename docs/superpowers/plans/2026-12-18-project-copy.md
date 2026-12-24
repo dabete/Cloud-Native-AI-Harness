@@ -1,7 +1,5 @@
 # Project Copy Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Copy the project the app is pointed at, show what changed in the copy, and bring approved changes back without ever losing the user's work.
 
 **Architecture:** `project_copy.py` does everything with git commands, on ordinary folders, and knows nothing about Docker or the web. `api.py` exposes it as three actions. Compose gives only the `api` service the real project and the copies.

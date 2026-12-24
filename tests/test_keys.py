@@ -95,7 +95,7 @@ def test_hide_finds_a_key_that_has_such_signs_itself(value, text):
 
 
 def test_hide_finds_a_key_shortened_by_pytest():
-    value = "sk-i0VpEBOWfQ2mZr81LxTo63bbH6xnAbnB"
+    value = "sk-this-is-not-a-real-key-0123456789"
     assert keys.hide(f"E  assert '{value[:13]}...{value[-13:]}' == 'x'", "A_KEY", value) == (
         f"E  assert '{H}...{H}' == 'x'")
 

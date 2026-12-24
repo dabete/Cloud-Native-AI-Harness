@@ -1,7 +1,5 @@
 # Pause and Ask Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** The user can answer the Coder, stop it, continue it, ask for changes, allow packages, approve through a clash and discard, and every one of these survives a crash.
 
 **Architecture:** Waiting is a task status (`waiting`) saved in PostgreSQL, so no worker waits. Every user action is a function in a new `coder_actions.py` that locks the task's row, checks its status, and changes it in that one transaction. The worker carries on from the saved steps as it does after a crash. The loop learns three things: run the question last, stop when asked, and let the toolset end a run by raising `NeedsUser`.

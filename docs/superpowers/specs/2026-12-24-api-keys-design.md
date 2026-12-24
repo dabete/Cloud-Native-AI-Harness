@@ -110,7 +110,7 @@ Tried on the real stack on 2026-12-24 with a scripted AI and a made-up key:
 
 Found by a review afterwards:
 
-- `pytest` shortens long values in its messages by itself (`'sk-i0VpEBOWf...o63bbH6xnAbnB'`), so hiding only the whole key left most of a short one. Pieces are now hidden too.
+- `pytest` shortens long values in its messages by itself (`'sk-this-is-no...ey-0123456789'`), so hiding only the whole key left most of a short one. Pieces are now hidden too.
 - On the real stack, a failing `pytest` check of a 35-character key showed the AI 6 characters of it, below the limit of 8.
 - `key-door` opened every public website when its setting was present but empty. It now opens none, and `tests/test_compose.py` guards the settings that keep keys safe.
 

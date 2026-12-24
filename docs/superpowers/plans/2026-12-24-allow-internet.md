@@ -1,7 +1,5 @@
 # Internet for One Command Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** The Coder can ask to run one command with internet, the user allows or refuses it, and no sandbox can reach the user's computer or home network.
 
 **Architecture:** A new `door` service, a proxy written with the standard library, is the only way out of a Docker network that has no internet. Setup and allowed commands run on that network; every other command keeps no network at all. Asking reuses the waiting state built for packages. The worker saves "started" before running an allowed command, so a crash leads to a new question, never a second run.

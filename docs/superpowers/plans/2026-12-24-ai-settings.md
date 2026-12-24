@@ -1,7 +1,5 @@
 # AI Settings Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Choose, test and change the AI on the page, without editing `.env`.
 
 **Architecture:** One database row holds the settings. `ai_settings.py` holds every rule about them as plain functions, `ai_test.py` tries an AI, and the API and page sit on top. Workers bring in an edited `.env` when they start, and read the row each time they pick up a task.
@@ -16,7 +14,7 @@
 - No response, error, log line or saved step holds the key. No refusal repeats what the user typed.
 - What the user types travels in the request's body, never in the address.
 - Message size: 6,000 by default, from 4,000 to 1,000,000. At 3,000 the longest task (4,000 characters) no longer fits beside the tools.
-- `steps` rules in `CLAUDE.md` stay as they are: this piece adds no steps and changes no `content`.
+- `steps` rules stay as they are: this piece adds no steps and changes no `content`.
 - Python tests stay offline: no real internet, Docker, database or AI.
 - Branch `feat/ai-settings`. Conventional Commits, naming only the user: no co-author or attribution lines.
 
@@ -429,7 +427,7 @@ export function testAISettings(form: Form): Promise<{ works: boolean; text: stri
 
 **Files:**
 - Modify: `README.md`, `docs/PLAN.md`, the spec ("Learned while building")
-- Modify, local only (ignored by git): `.claude/skills/verify-harness/` `fake_ai.py`, `verify.py`, `compose.verify.yaml`, `features/settings.md`
+- Modify, local only (ignored by git): `verify-harness/` `fake_ai.py`, `verify.py`, `compose.verify.yaml`, `features/settings.md`
 
 - [ ] **Step 1: Teach the stand-in AI**
 

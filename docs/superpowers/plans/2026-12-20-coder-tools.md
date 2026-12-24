@@ -1,7 +1,5 @@
 # Coder Tools Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Give the Coder a task and get back tested changes in a copy, correct even when a worker crashes partway.
 
 **Architecture:** The current loop in `conversation.py` takes a *toolset*, which decides the tools, what is sent to the AI, when to make a save point and whether an answer is accepted. Old tasks use a basic toolset that behaves as today. `coder.py` supplies the Coder's, built from small modules: files, test runs, short messages, and save points in `project_copy.py`.
